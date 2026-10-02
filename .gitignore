@@ -1,1 +1,15 @@
 .superpowers/
+
+# dependencies / build output
+node_modules
+dist
+coverage
+
+# environment and secrets
+.env
+.env.*
+!.env.example
+credentials/*.json
+
+# generated code
+src/generated/
