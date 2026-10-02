@@ -27,16 +27,28 @@ const MAX_BRANCH = 100;
 const MAX_EMAIL = 255;
 const MAX_PHONE = 50;
 
-/** Required claim: a non-empty string of at most `max` chars, else 401. */
-function requiredClaim(value: unknown, max: number): string {
+/**
+ * Required claim: a non-empty string of at most `max` chars, else 401.
+ * With `trim: false` (identifiers) surrounding whitespace is rejected rather
+ * than silently stripped, so a padded ID can never alias another employee.
+ */
+function requiredClaim(
+  value: unknown,
+  max: number,
+  { trim }: { trim: boolean },
+): string {
   if (typeof value !== 'string') {
     throw new UnauthorizedException('Missing required employee claims');
   }
-  const trimmed = value.trim();
-  if (trimmed.length === 0 || trimmed.length > max) {
+  const result = trim ? value.trim() : value;
+  if (
+    result.length === 0 ||
+    result.length > max ||
+    (!trim && result !== value.trim())
+  ) {
     throw new UnauthorizedException('Invalid employee claims');
   }
-  return trimmed;
+  return result;
 }
 
 /** Optional claim: non-string / blank values are ignored, long ones truncated. */
@@ -80,8 +92,12 @@ export class EmployeeJwtStrategy extends PassportStrategy(
       throw new UnauthorizedException();
     }
 
-    const employeeId = requiredClaim(claims.employeeId, MAX_EMPLOYEE_ID);
-    const fullName = requiredClaim(claims.fullName, MAX_FULL_NAME);
+    const employeeId = requiredClaim(claims.employeeId, MAX_EMPLOYEE_ID, {
+      trim: false,
+    });
+    const fullName = requiredClaim(claims.fullName, MAX_FULL_NAME, {
+      trim: true,
+    });
 
     // Maps the EDL business ID to the internal UUID (JIT-creates the row on first contact).
     const employee = await this.employees.resolveFromClaims({

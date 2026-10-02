@@ -20,6 +20,7 @@ interface StoredToken {
   familyId: string;
   expiresAt: Date;
   revokedAt: Date | null;
+  replacedById: string | null;
   admin: { id: string; isActive: boolean };
 }
 
@@ -31,6 +32,7 @@ function storedToken(overrides: Partial<StoredToken> = {}): StoredToken {
     familyId: FAMILY_ID,
     expiresAt: new Date(Date.now() + DAY_MS),
     revokedAt: null,
+    replacedById: null,
     admin: { id: ADMIN_ID, isActive: true },
     ...overrides,
   };
@@ -189,8 +191,10 @@ describe('RefreshTokenService', () => {
       expect(updateMany).not.toHaveBeenCalled();
     });
 
-    it('treats a revoked token as reuse: revokes the family, audits TOKEN_REUSE, 401', async () => {
-      findUnique.mockResolvedValue(storedToken({ revokedAt: new Date() }));
+    it('replay of a rotated token (replacedById set): revokes the family, audits TOKEN_REUSE once, 401', async () => {
+      findUnique.mockResolvedValue(
+        storedToken({ revokedAt: new Date(), replacedById: 'successor-id' }),
+      );
 
       await expect(
         service.rotate('presented', {
@@ -202,6 +206,7 @@ describe('RefreshTokenService', () => {
       expect(updateMany).toHaveBeenCalledTimes(1);
       expect(updateMany).toHaveBeenCalledWith(FAMILY_REVOKE);
       expect(create).not.toHaveBeenCalled();
+      expect(audit.log).toHaveBeenCalledTimes(1);
       expect(audit.log).toHaveBeenCalledWith({
         action: AuditAction.TOKEN_REUSE,
         adminId: ADMIN_ID,
@@ -211,8 +216,25 @@ describe('RefreshTokenService', () => {
       });
     });
 
-    it('treats a lost concurrent rotation (updateMany count 0) as reuse', async () => {
-      findUnique.mockResolvedValue(storedToken());
+    it('token revoked without rotation (logout / deactivation): revokes the family, 401, no TOKEN_REUSE', async () => {
+      findUnique.mockResolvedValue(
+        storedToken({ revokedAt: new Date(), replacedById: null }),
+      );
+
+      await expect(service.rotate('presented', {})).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+
+      expect(updateMany).toHaveBeenCalledTimes(1);
+      expect(updateMany).toHaveBeenCalledWith(FAMILY_REVOKE);
+      expect(create).not.toHaveBeenCalled();
+      expect(audit.log).not.toHaveBeenCalled();
+    });
+
+    it('lost concurrent rotation (rotated by the winner): revokes the family, audits TOKEN_REUSE', async () => {
+      findUnique
+        .mockResolvedValueOnce(storedToken()) // initial read: still valid
+        .mockResolvedValueOnce({ replacedById: 'winner-successor' }); // re-read
       updateMany.mockResolvedValueOnce({ count: 0 }); // conditional revoke lost
 
       await expect(service.rotate('presented', {})).rejects.toBeInstanceOf(
@@ -223,12 +245,27 @@ describe('RefreshTokenService', () => {
       expect(updateMany).toHaveBeenCalledTimes(2);
       expect(updateMany).toHaveBeenLastCalledWith(FAMILY_REVOKE);
       expect(create).not.toHaveBeenCalled(); // no successor token is created
+      expect(audit.log).toHaveBeenCalledTimes(1);
       expect(audit.log).toHaveBeenCalledWith(
         expect.objectContaining({
           action: AuditAction.TOKEN_REUSE,
           adminId: ADMIN_ID,
         }),
       );
+    });
+
+    it('lost concurrent rotation (revoked by logout meanwhile): 401, family revoked, no TOKEN_REUSE', async () => {
+      findUnique
+        .mockResolvedValueOnce(storedToken())
+        .mockResolvedValueOnce({ replacedById: null });
+      updateMany.mockResolvedValueOnce({ count: 0 });
+
+      await expect(service.rotate('presented', {})).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+
+      expect(updateMany).toHaveBeenLastCalledWith(FAMILY_REVOKE);
+      expect(audit.log).not.toHaveBeenCalled();
     });
 
     it('revokes the family and rejects when the owner is inactive', async () => {

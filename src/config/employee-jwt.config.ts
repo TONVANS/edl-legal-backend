@@ -1,3 +1,4 @@
+import { createPublicKey } from 'crypto';
 import type { SecretOrKeyProvider } from 'passport-jwt';
 
 export type EmployeeJwtKeyMode = 'jwks' | 'public-key' | 'secret';
@@ -46,10 +47,22 @@ export function resolveEmployeeJwtKey(config: ConfigReader): EmployeeJwtKey {
 
   const publicKey = config.get('EDL_CORE_JWT_PUBLIC_KEY');
   if (publicKey) {
+    const pem = publicKey.replace(/\\n/g, '\n');
+    // Parse now so a malformed key fails application startup instead of
+    // every employee request later.
+    try {
+      createPublicKey(pem);
+    } catch (error) {
+      throw new Error(
+        `EDL_CORE_JWT_PUBLIC_KEY is not a valid PEM public key: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
     return {
       mode: 'public-key',
       algorithms: ['RS256', 'ES256'],
-      secretOrKey: publicKey.replace(/\\n/g, '\n'),
+      secretOrKey: pem,
     };
   }
 

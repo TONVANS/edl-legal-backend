@@ -418,9 +418,45 @@ describe('Auth (e2e)', () => {
 
       const rows = await prisma.refreshToken.findMany();
       expect(rows.every((row) => row.revokedAt !== null)).toBe(true);
-      const audit = await findAudit('TOKEN_REUSE', { adminId });
-      // Both replays (the rotated token, then its revoked successor) are reuse.
-      expect(audit.length).toBeGreaterThanOrEqual(1);
+      // Only the replay of the rotated token is theft; presenting its
+      // already-revoked successor afterwards is just a dead token.
+      expect(await findAudit('TOKEN_REUSE', { adminId })).toHaveLength(1);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(
+        await prisma.documentLog.count({ where: { action: 'TOKEN_REUSE' } }),
+      ).toBe(1);
+    });
+
+    it('does not audit TOKEN_REUSE for a token revoked by logout, but still 401s', async () => {
+      const session = await loginOk('root');
+      await http()
+        .post('/api/v1/auth/logout')
+        .set('Authorization', `Bearer ${session.accessToken}`)
+        .send({ refreshToken: session.refreshToken })
+        .expect(200);
+
+      await refresh({ refreshToken: session.refreshToken }).expect(401);
+
+      expect(await findAudit('LOGOUT', { adminId })).toHaveLength(1);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(
+        await prisma.documentLog.count({ where: { action: 'TOKEN_REUSE' } }),
+      ).toBe(0);
+    });
+
+    it('does not audit TOKEN_REUSE for a token of a deactivated owner', async () => {
+      const first = await loginOk('officer');
+      await prisma.adminUser.update({
+        where: { id: officerId },
+        data: { isActive: false },
+      });
+      await refresh({ refreshToken: first.refreshToken }).expect(401); // revokes the family
+      await refresh({ refreshToken: first.refreshToken }).expect(401); // dead token
+
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(
+        await prisma.documentLog.count({ where: { action: 'TOKEN_REUSE' } }),
+      ).toBe(0);
     });
 
     it('rejects an expired refresh token', async () => {

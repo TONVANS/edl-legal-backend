@@ -17,7 +17,12 @@ const configOf = (values: Record<string, string | undefined>) => ({
 });
 
 const SECRET = 's'.repeat(40);
-const PEM = '-----BEGIN PUBLIC KEY-----\nAAAA\nBBBB\n-----END PUBLIC KEY-----';
+const PEM = (
+  generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey.export({
+    type: 'spki',
+    format: 'pem',
+  }) as string
+).trim();
 
 describe('resolveEmployeeJwtKey', () => {
   it('prefers the JWKS url over everything else', () => {
@@ -75,6 +80,18 @@ describe('resolveEmployeeJwtKey', () => {
     );
   });
 
+  it.each([
+    ['garbage text', 'not-a-pem'],
+    [
+      'a PEM with a corrupt body',
+      '-----BEGIN PUBLIC KEY-----\nAAAA\nBBBB\n-----END PUBLIC KEY-----',
+    ],
+  ])('fails at resolution time for %s in public-key mode', (_label, pem) => {
+    expect(() =>
+      resolveEmployeeJwtKey(configOf({ EDL_CORE_JWT_PUBLIC_KEY: pem })),
+    ).toThrow(/EDL_CORE_JWT_PUBLIC_KEY is not a valid PEM public key/);
+  });
+
   it('handles a real PEM exported with escaped newlines', () => {
     const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
     const pem = (
@@ -123,6 +140,24 @@ describe('validationSchema (employee jwt)', () => {
       EDL_CORE_JWT_SECRET: SECRET,
     });
     expect(error).toBeDefined();
+  });
+
+  it('rejects an EDL Core secret equal to the admin secret', () => {
+    const { error } = validationSchema.validate({
+      ...base,
+      EDL_CORE_JWT_SECRET: base.JWT_ADMIN_SECRET,
+    });
+    expect(error).toBeDefined();
+  });
+
+  it('rejects empty secrets (the .env.example placeholders)', () => {
+    expect(
+      validationSchema.validate({
+        ...base,
+        JWT_ADMIN_SECRET: '',
+        EDL_CORE_JWT_SECRET: SECRET,
+      }).error,
+    ).toBeDefined();
   });
 
   it('accepts a JWKS url alone', () => {

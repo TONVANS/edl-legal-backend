@@ -69,7 +69,9 @@ export class RefreshTokenService {
       throw new UnauthorizedException(INVALID_REFRESH_TOKEN);
     }
     if (record.revokedAt) {
-      return this.rejectReuse(record, meta);
+      // Only a token that was rotated (has a successor) is a real replay;
+      // one revoked by logout or deactivation is just a dead token.
+      return this.rejectReuse(record, meta, record.replacedById !== null);
     }
     if (!record.admin.isActive) {
       await this.revokeFamily(record.familyId);
@@ -93,7 +95,13 @@ export class RefreshTokenService {
       return { admin: record.admin, ...next };
     } catch (error) {
       if (error instanceof ConcurrentRotationError) {
-        return this.rejectReuse(record, meta);
+        // We lost the race: audit only if the winner rotated the token (not
+        // if a logout / deactivation revoked it in the meantime).
+        const current = await this.prisma.refreshToken.findUnique({
+          where: { id: record.id },
+          select: { replacedById: true },
+        });
+        return this.rejectReuse(record, meta, current?.replacedById != null);
       }
       throw error;
     }
@@ -106,7 +114,7 @@ export class RefreshTokenService {
     });
   }
 
-  /** Used when an admin is deactivated (Task 5). */
+  /** Used when an admin is deactivated, changes role or password. */
   async revokeAllForAdmin(adminId: string): Promise<void> {
     await this.prisma.refreshToken.updateMany({
       where: { adminId, revokedAt: null },
@@ -127,14 +135,17 @@ export class RefreshTokenService {
   private async rejectReuse(
     record: { id: string; adminId: string; familyId: string },
     meta: RequestMeta,
+    auditReuse: boolean,
   ): Promise<never> {
     await this.revokeFamily(record.familyId);
-    this.audit.log({
-      action: AuditAction.TOKEN_REUSE,
-      adminId: record.adminId,
-      details: { familyId: record.familyId, tokenId: record.id },
-      ...meta,
-    });
+    if (auditReuse) {
+      this.audit.log({
+        action: AuditAction.TOKEN_REUSE,
+        adminId: record.adminId,
+        details: { familyId: record.familyId, tokenId: record.id },
+        ...meta,
+      });
+    }
     throw new UnauthorizedException(INVALID_REFRESH_TOKEN);
   }
 

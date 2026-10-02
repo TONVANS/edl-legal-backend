@@ -177,6 +177,35 @@ describe('EmployeeJwtStrategy (secret mode)', () => {
     );
   });
 
+  it.each([' EDL-0001', 'EDL-0001 ', '\tEDL-0001\n', '   '])(
+    'rejects an employeeId claim with surrounding whitespace (%j) without resolving it',
+    async (employeeId) => {
+      const { strategy, resolveFromClaims } = buildStrategy(env);
+
+      await expect(
+        authenticate(strategy, signHs256({ ...claims, employeeId }, secret)),
+      ).rejects.toThrow(/Unauthorized|Invalid employee claims/);
+      expect(resolveFromClaims).not.toHaveBeenCalled();
+    },
+  );
+
+  it('still trims the fullName claim', async () => {
+    const { strategy, resolveFromClaims } = buildStrategy(env);
+
+    const outcome = await authenticate(
+      strategy,
+      signHs256({ ...claims, fullName: '  Test Employee \n' }, secret),
+    );
+
+    expect(outcome.ok).toBe(true);
+    expect(resolveFromClaims).toHaveBeenCalledWith(
+      expect.objectContaining({
+        employeeId: 'EDL-0001',
+        fullName: 'Test Employee',
+      }),
+    );
+  });
+
   it('rejects an RS256 token even though the secret mode is configured', async () => {
     const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 });
     const { strategy } = buildStrategy(env);

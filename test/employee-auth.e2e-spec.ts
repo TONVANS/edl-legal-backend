@@ -151,6 +151,12 @@ describe('Employee auth (e2e)', () => {
     await call(signToken({ employeeId: undefined })).expect(401);
   });
 
+  it('rejects an employeeId with surrounding whitespace instead of trimming it', async () => {
+    await call(signToken({ employeeId: ' EDL-0001' })).expect(401);
+    await call(signToken({ employeeId: 'EDL-0001\n' })).expect(401);
+    expect(await prisma.employee.count()).toBe(0);
+  });
+
   it('rejects an over-long employeeId', async () => {
     await call(signToken({ employeeId: 'E'.repeat(51) })).expect(401);
     expect(await prisma.employee.count()).toBe(0);

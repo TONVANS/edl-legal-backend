@@ -26,5 +26,11 @@ export const validationSchema = Joi.object({
   // Key source precedence: JWKS_URL > PUBLIC_KEY > SECRET (see employee-jwt.config.ts)
   EDL_CORE_JWKS_URL: Joi.string().uri(),
   EDL_CORE_JWT_PUBLIC_KEY: Joi.string(),
-  EDL_CORE_JWT_SECRET: Joi.string().min(32),
+  // Must never be shared with the admin signing secret.
+  EDL_CORE_JWT_SECRET: Joi.string()
+    .min(32)
+    .invalid(Joi.ref('JWT_ADMIN_SECRET'))
+    .messages({
+      'any.invalid': '{{#label}} must differ from JWT_ADMIN_SECRET',
+    }),
 }).or('EDL_CORE_JWKS_URL', 'EDL_CORE_JWT_PUBLIC_KEY', 'EDL_CORE_JWT_SECRET');
