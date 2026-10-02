@@ -4,6 +4,8 @@ import {
   Delete,
   Get,
   Headers,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -18,7 +20,10 @@ import {
 import {
   ApiBearerAuth,
   ApiBody,
+  ApiConflictResponse,
   ApiConsumes,
+  ApiNotFoundResponse,
+  ApiOkResponse,
   ApiOperation,
   ApiProduces,
   ApiTags,
@@ -110,6 +115,37 @@ export class DocumentsController {
   ): Promise<{ success: true }> {
     await this.documents.remove(id, actorId, getRequestMeta(req));
     return { success: true };
+  }
+
+  @Post(':id/publish')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Publish a draft or archived document' })
+  @ApiOkResponse({ description: 'The document is now published' })
+  @ApiConflictResponse({ description: 'Document is already published' })
+  @ApiNotFoundResponse({ description: 'Document not found' })
+  publish(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser('id') actorId: string,
+    @Req() req: Request,
+  ): Promise<DocumentDetail> {
+    return this.documents.publish(id, actorId, getRequestMeta(req));
+  }
+
+  @Post(':id/archive')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Archive a published document' })
+  @ApiOkResponse({ description: 'The document is now archived' })
+  @ApiConflictResponse({
+    description:
+      'Document is already archived or is a draft (only published documents can be archived)',
+  })
+  @ApiNotFoundResponse({ description: 'Document not found' })
+  archive(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser('id') actorId: string,
+    @Req() req: Request,
+  ): Promise<DocumentDetail> {
+    return this.documents.archive(id, actorId, getRequestMeta(req));
   }
 
   @Get(':id/stream')

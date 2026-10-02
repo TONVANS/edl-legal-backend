@@ -28,6 +28,13 @@ import { StorageService } from '../storage/storage.service';
 import { CreateDocumentDto } from './dto/create-document.dto';
 import { QueryDocumentDto } from './dto/query-document.dto';
 import { UpdateDocumentDto } from './dto/update-document.dto';
+import { DocumentPublishHook } from './document-events';
+import {
+  ARCHIVABLE_STATUSES,
+  assertArchivable,
+  assertPublishable,
+  PUBLISHABLE_STATUSES,
+} from './document-status';
 
 /** `storageKey` is internal and never leaves the API. */
 const LIST_ARGS = {
@@ -99,6 +106,7 @@ export class DocumentsService {
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly audit: AuditService,
+    private readonly publishHook: DocumentPublishHook,
   ) {}
 
   async create(
@@ -315,6 +323,137 @@ export class DocumentsService {
       details: existing,
       ...meta,
     });
+  }
+
+  /**
+   * Transition a document from DRAFT or ARCHIVED to PUBLISHED.
+   * Atomic conditional update; invokes publishHook without failing the publish.
+   */
+  async publish(
+    id: string,
+    actorId: string,
+    meta: RequestMeta,
+  ): Promise<DocumentDetail> {
+    const existing = await this.prisma.document.findFirst({
+      where: { id, deletedAt: null },
+      select: { id: true, status: true },
+    });
+    if (!existing) {
+      throw new NotFoundException('Document not found');
+    }
+    assertPublishable(existing.status);
+
+    const from = existing.status;
+    const { count } = await this.prisma.document.updateMany({
+      where: {
+        id,
+        deletedAt: null,
+        status: { in: [...PUBLISHABLE_STATUSES] },
+      },
+      data: {
+        status: DocumentStatus.PUBLISHED,
+        updatedById: actorId,
+      },
+    });
+
+    if (count === 0) {
+      const recheck = await this.prisma.document.findFirst({
+        where: { id, deletedAt: null },
+        select: { status: true },
+      });
+      if (!recheck) {
+        throw new NotFoundException('Document not found');
+      }
+      assertPublishable(recheck.status);
+      throw new ConflictException('Document could not be published');
+    }
+
+    await this.audit.logAndWait({
+      action: AuditAction.PUBLISH,
+      adminId: actorId,
+      documentId: id,
+      details: { from, to: DocumentStatus.PUBLISHED },
+      ...meta,
+    });
+
+    const published = await this.findOne(id);
+
+    try {
+      await this.publishHook.onPublished(
+        {
+          id: published.id,
+          documentNumber: published.documentNumber,
+          title: published.title,
+          publishedYear: published.publishedYear,
+          categoryName: published.category.name,
+        },
+        actorId,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Publish hook failed for document ${id}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+
+    return published;
+  }
+
+  /**
+   * Transition a document from PUBLISHED to ARCHIVED.
+   * Atomic conditional update; only PUBLISHED documents can be archived.
+   */
+  async archive(
+    id: string,
+    actorId: string,
+    meta: RequestMeta,
+  ): Promise<DocumentDetail> {
+    const existing = await this.prisma.document.findFirst({
+      where: { id, deletedAt: null },
+      select: { id: true, status: true },
+    });
+    if (!existing) {
+      throw new NotFoundException('Document not found');
+    }
+    assertArchivable(existing.status);
+
+    const { count } = await this.prisma.document.updateMany({
+      where: {
+        id,
+        deletedAt: null,
+        status: { in: [...ARCHIVABLE_STATUSES] },
+      },
+      data: {
+        status: DocumentStatus.ARCHIVED,
+        updatedById: actorId,
+      },
+    });
+
+    if (count === 0) {
+      const recheck = await this.prisma.document.findFirst({
+        where: { id, deletedAt: null },
+        select: { status: true },
+      });
+      if (!recheck) {
+        throw new NotFoundException('Document not found');
+      }
+      assertArchivable(recheck.status);
+      throw new ConflictException('Document could not be archived');
+    }
+
+    await this.audit.logAndWait({
+      action: AuditAction.ARCHIVE,
+      adminId: actorId,
+      documentId: id,
+      details: {
+        from: DocumentStatus.PUBLISHED,
+        to: DocumentStatus.ARCHIVED,
+      },
+      ...meta,
+    });
+
+    return this.findOne(id);
   }
 
   /** Admin inline preview: any non-deleted document, whatever its status. */
