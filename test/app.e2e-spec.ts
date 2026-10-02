@@ -25,7 +25,10 @@ describe('App (e2e)', () => {
     const res = await request(app.getHttpServer() as App)
       .get('/api/v1/health')
       .expect(200);
-    expect(res.body).toEqual({ success: true, data: { status: 'ok' } });
+    expect(res.body).toEqual({
+      success: true,
+      data: { status: 'ok', db: 'up' },
+    });
   });
 
   it('GET unknown route returns the error envelope', async () => {

@@ -25,7 +25,20 @@ describe('TransformInterceptor', () => {
 
   it('passes through results that already carry a boolean success key', async () => {
     const result = { success: true, data: [1, 2], meta: { total: 2 } };
-    await expect(run(result)).resolves.toBe(result);
+    await expect(run(result)).resolves.toEqual(result);
+  });
+
+  it('converts BigInt values inside pass-through results without changing the shape', async () => {
+    const result = await run({
+      success: true,
+      data: [{ id: BigInt(10) }],
+      meta: { nextCursor: BigInt('9007199254740993') },
+    });
+    expect(result).toEqual({
+      success: true,
+      data: [{ id: '10' }],
+      meta: { nextCursor: '9007199254740993' },
+    });
   });
 
   it('wraps objects whose success key is not a boolean', async () => {

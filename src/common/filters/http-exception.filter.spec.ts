@@ -1,9 +1,11 @@
 import {
   ArgumentsHost,
   BadRequestException,
+  HttpException,
   HttpStatus,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { HttpExceptionFilter } from './http-exception.filter';
 
@@ -98,6 +100,39 @@ describe('HttpExceptionFilter', () => {
     });
     expect(JSON.stringify(body)).not.toContain('secret database detail');
     expect(errorSpy).toHaveBeenCalledWith(boom.message, boom.stack);
+  });
+
+  it('logs HttpExceptions with status >= 500 including stack and cause', () => {
+    const { host, response } = createHost();
+    const cause = new Error('db down');
+    const exception = new ServiceUnavailableException('DB unavailable', {
+      cause,
+    });
+
+    filter.catch(exception, host);
+
+    expect(response.status).toHaveBeenCalledWith(503);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    const [message, stack] = errorSpy.mock.calls[0] as [string, string];
+    expect(message).toContain('DB unavailable');
+    expect(message).toContain('db down');
+    expect(stack).toBe(exception.stack);
+  });
+
+  it('logs a custom 5xx HttpException exactly once', () => {
+    const { host } = createHost();
+
+    filter.catch(new HttpException('bad gateway', 502), host);
+
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not log 4xx HttpExceptions', () => {
+    const { host } = createHost();
+
+    filter.catch(new NotFoundException('nope'), host);
+
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 
   it('does not write a response when headers were already sent', () => {

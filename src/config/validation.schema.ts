@@ -7,4 +7,5 @@ export const validationSchema = Joi.object({
     .default('development'),
   PORT: Joi.number().port().default(4000),
   CORS_ORIGINS: Joi.string().default('http://localhost:3000'),
+  DATABASE_URL: Joi.string().uri().required(),
 });

@@ -52,8 +52,13 @@ export class TransformInterceptor implements NestInterceptor {
     return next.handle().pipe(
       map((result: unknown) => {
         // Handlers that write the response themselves (@Res()) return undefined.
-        if (result === undefined || hasBooleanSuccess(result)) {
+        if (result === undefined) {
           return result;
+        }
+        // Already-enveloped results keep their shape, but values are still
+        // converted (a BigInt would otherwise crash JSON serialization).
+        if (hasBooleanSuccess(result)) {
+          return serializeBigInt(result);
         }
         return { success: true, data: serializeBigInt(result) };
       }),

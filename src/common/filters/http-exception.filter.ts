@@ -17,6 +17,16 @@ interface ErrorBody {
   timestamp: string;
 }
 
+function describeCause(cause: unknown): string | undefined {
+  if (cause === undefined || cause === null) {
+    return undefined;
+  }
+  if (cause instanceof Error) {
+    return cause.message;
+  }
+  return typeof cause === 'string' ? cause : JSON.stringify(cause);
+}
+
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(HttpExceptionFilter.name);
@@ -56,6 +66,16 @@ export class HttpExceptionFilter implements ExceptionFilter {
         const payload = res as { message?: string | string[]; error?: string };
         message = payload.message ?? exception.message;
         error = payload.error;
+      }
+
+      if (statusCode >= 500) {
+        const causeText = describeCause(exception.cause);
+        this.logger.error(
+          `${statusCode} ${
+            Array.isArray(message) ? message.join('; ') : message
+          } (${path})${causeText ? ` caused by: ${causeText}` : ''}`,
+          exception.stack,
+        );
       }
 
       return { success: false, statusCode, message, error, path, timestamp };

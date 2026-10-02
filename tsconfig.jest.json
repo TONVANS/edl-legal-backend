@@ -1,0 +1,10 @@
+{
+  // Jest runs CommonJS inside a vm context where native dynamic import() is
+  // unavailable; compile to plain CJS so Prisma's lazy wasm loader becomes require().
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "commonjs",
+    "moduleResolution": "node10",
+    "resolvePackageJsonExports": false
+  }
+}

@@ -1,0 +1,301 @@
+datasource db {
+  provider = "postgresql"
+}
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "cjs"
+  importFileExtension = ""
+}
+
+// ==========================================
+// ENUMS
+// ==========================================
+
+/// ສິດທິ ແລະ ບົດບາດຂອງຜູ້ໃຊ້ງານ Web Admin
+enum AdminRole {
+  ADMIN       // ຜູ້ດູແລລະບົບສູງສຸດ
+  OFFICER     // ເຈົ້າໜ້າທີ່ເພີ່ມເອກະສານ ແລະ ຈັດການແຈ້ງເຕືອນ
+}
+
+/// ສະຖານະຂອງເອກະສານ
+enum DocumentStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+/// ລະດັບຄວາມລັບຂອງເອກະສານ
+enum ConfidentialityLevel {
+  PUBLIC
+  INTERNAL
+  CONFIDENTIAL
+  SECRET
+}
+
+/// ປະເພດອຸປະກອນ ສຳລັບ Push Notification
+enum DeviceType {
+  ANDROID
+  IOS
+  WEB
+}
+
+/// ສະຖານະການສົ່ງ Notification
+enum NotificationSentStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+// ==========================================
+// MODELS
+// ==========================================
+
+/// Model: ບັນຊີຜູ້ດູແລລະບົບ ແລະ ເຈົ້າໜ້າທີ່ (Web Admin Portal Login)
+model AdminUser {
+  id           String    @id @default(uuid()) @db.Uuid
+  username     String    @unique @db.VarChar(50)
+  email        String    @unique @db.VarChar(255)
+  passwordHash String    @map("password_hash") @db.VarChar(255)
+  fullName     String    @map("full_name") @db.VarChar(255)
+  role         AdminRole @default(OFFICER)
+  isActive     Boolean   @default(true) @map("is_active")
+
+  // Timestamps
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  createdDocuments Document[]        @relation("CreatedByAdmin")
+  updatedDocuments Document[]        @relation("UpdatedByAdmin")
+  documentLogs     DocumentLog[]     // Audit trail for admin/officer actions
+  notificationLogs NotificationLog[] // Pushes sent (auto or manual) by this admin
+  refreshTokens    RefreshToken[]
+
+  @@index([username])
+  @@index([email])
+  @@index([role])
+  @@map("admin_users")
+}
+
+/// Model: ຂໍ້ມູນພະນັກງານ ຟຟລ (Auto JIT Sync ຈາກ Mobile App ເພື່ອຮັບແຈ້ງເຕືອນ & Bookmark)
+model Employee {
+  id         String     @id @default(uuid()) @db.Uuid
+  employeeId String     @unique @map("employee_id") @db.VarChar(50) // EDL Employee ID
+  fullName   String     @map("full_name") @db.VarChar(255)
+  phone      String?    @db.VarChar(50)
+  email      String?    @db.VarChar(255)
+  department String?    @db.VarChar(100) // ພະແນກ / ຝ່າຍ
+  branch     String?    @db.VarChar(100) // ສໍານັກງານໃຫຍ່ ຫຼື ສາຂາແຂວງ
+  fcmToken   String?    @map("fcm_token") @db.VarChar(500) // FCM Registration Token ລ່າສຸດ
+  platform   DeviceType @default(ANDROID)
+  isActive   Boolean    @default(true) @map("is_active")
+
+  // Timestamps
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  bookmarks    Bookmark[]
+  documentLogs DocumentLog[]
+
+  @@index([employeeId])
+  @@index([department])
+  @@index([branch])
+  @@index([isActive])
+  @@map("employees")
+}
+
+/// Model: ໝວດໝູ່ເອກະສານ (Document Category - Master Data ใช้ Int Autoincrement)
+model DocumentCategory {
+  id          Int      @id @default(autoincrement())
+  code        String   @unique @db.VarChar(50) // REGULATION, DECISION, GUIDELINE, etc.
+  name        String   @db.VarChar(255)        // Lao display name (e.g. ຂໍ້ກຳນົດ, ຂໍ້ຕົກລົງ)
+  description String?  @db.Text
+  isActive    Boolean  @default(true) @map("is_active")
+
+  // Timestamps
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  types     DocumentType[]
+  documents Document[]
+
+  @@index([code])
+  @@index([isActive])
+  @@map("document_categories")
+}
+
+/// Model: ປະເພດເອກະສານຍ່ອຍ (Document Sub-Type - Master Data ใช้ Int Autoincrement)
+model DocumentType {
+  id          Int      @id @default(autoincrement())
+  code        String   @unique @db.VarChar(50)
+  name        String   @db.VarChar(255)
+  description String?  @db.Text
+  categoryId  Int      @map("category_id")
+  isActive    Boolean  @default(true) @map("is_active")
+
+  // Timestamps
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  category  DocumentCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  documents Document[]
+
+  @@index([categoryId])
+  @@index([code])
+  @@index([isActive])
+  @@map("document_types")
+}
+
+/// Model: ເອກະສານນິຕິກຳ (Core Document Model - ใช้ UUIDv4 เพื่อป้องกัน ID Enumeration)
+model Document {
+  id                   String               @id @default(uuid()) @db.Uuid
+  documentNumber       String               @unique @map("document_number") @db.VarChar(100) // Reference No. e.g. 0725/EDL.HR
+  title                String               @db.VarChar(500)
+  summary              String?              @db.Text
+  storageKey           String               @map("storage_key") @db.VarChar(500) // MinIO object key e.g. documents/2026/<uuid>.pdf (never a public URL)
+  fileName             String               @map("file_name") @db.VarChar(255)
+  fileSize             Int                  @map("file_size") // Size in Bytes
+  mimeType             String               @default("application/pdf") @map("mime_type") @db.VarChar(100)
+  publishedYear        Int                  @map("published_year") // Auto-derived from year(effectiveDate) in Asia/Vientiane
+  status               DocumentStatus       @default(DRAFT) // ค่าเริ่มต้นคือ DRAFT เพื่อความปลอดภัย
+  confidentialityLevel ConfidentialityLevel @default(INTERNAL) @map("confidentiality_level")
+  viewCount            Int                  @default(0) @map("view_count")
+  downloadCount        Int                  @default(0) @map("download_count")
+
+  // Dates
+  effectiveDate DateTime  @map("effective_date") @db.Timestamptz // ວັນທີເລີ່ມມີຜົນສັກສິດ
+  expiryDate    DateTime? @map("expiry_date") @db.Timestamptz
+
+  // Foreign Keys
+  categoryId  Int     @map("category_id")
+  typeId      Int?    @map("type_id")
+  createdById String  @map("created_by_id") @db.Uuid
+  updatedById String? @map("updated_by_id") @db.Uuid
+
+  // Timestamps & Soft Delete
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz
+
+  // Relations
+  category      DocumentCategory  @relation(fields: [categoryId], references: [id])
+  type          DocumentType?     @relation(fields: [typeId], references: [id])
+  createdBy     AdminUser         @relation("CreatedByAdmin", fields: [createdById], references: [id])
+  updatedBy     AdminUser?        @relation("UpdatedByAdmin", fields: [updatedById], references: [id])
+  bookmarks     Bookmark[]
+  documentLogs  DocumentLog[]
+  notifications NotificationLog[]
+
+  // Indexes
+  @@index([documentNumber])
+  @@index([publishedYear])
+  @@index([status])
+  @@index([confidentialityLevel])
+  @@index([categoryId])
+  @@index([typeId])
+  @@index([createdById])
+  @@index([effectiveDate])
+  @@index([createdAt])
+  @@index([deletedAt])
+
+  // pg_trgm GIN indexes (TOR 2.2). The extension and the actual CREATE INDEX
+  // statements live in the hand-written migration `trigram_and_checks`; they
+  // are declared here only so Prisma's drift detection does not propose
+  // dropping them on the next `prisma migrate dev`.
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "documents_title_trgm_idx")
+  @@index([documentNumber(ops: raw("gin_trgm_ops"))], type: Gin, map: "documents_number_trgm_idx")
+  @@index([summary(ops: raw("gin_trgm_ops"))], type: Gin, map: "documents_summary_trgm_idx")
+  @@map("documents")
+}
+
+/// Model: ບຸກມາກເອກະສານ (Mobile Employee Bookmark - ใช้ Composite Primary Key)
+model Bookmark {
+  employeeId String   @map("employee_id") @db.Uuid
+  documentId String   @map("document_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  // Relations
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@id([employeeId, documentId]) // Composite Primary Key: ບໍ່ມີ Surrogate Key ຊ້ຳຊ້ອນ
+  @@map("bookmarks")
+}
+
+/// Model: ປະຫວັດການເຂົ້າເບິ່ງ/ດາວໂຫຼດ/ແກ້ໄຂ (Audit Log - ใช้ BigInt Autoincrement)
+/// Rule: exactly one of employeeId / adminId must be set (enforced by CHECK constraint in §5.2).
+model DocumentLog {
+  id         BigInt     @id @default(autoincrement())
+  documentId String?    @map("document_id") @db.Uuid // NULL ສຳລັບ Admin action ທີ່ບໍ່ກ່ຽວກັບເອກະສານ (LOGIN, USER_*, CATEGORY_*)
+  employeeId String?    @map("employee_id") @db.Uuid // ລະບຸ ID ຖ້າເປັນ Mobile Employee
+  adminId    String?    @map("admin_id") @db.Uuid    // ລະບຸ ID ຖ້າເປັນ Admin/Officer
+  action     String     @db.VarChar(50) // Employee: VIEW, STREAM, DOWNLOAD | Admin: CREATE, UPDATE, PUBLISH, ARCHIVE, DELETE, LOGIN, LOGIN_FAILED, USER_CREATE, USER_UPDATE, CATEGORY_CREATE, CATEGORY_UPDATE, PUSH_MANUAL
+  details    String?    @db.Text        // JSON metadata/changes (before/after diff)
+  ipAddress  String?    @map("ip_address") @db.VarChar(45)
+  userAgent  String?    @map("user_agent") @db.Text
+  createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz
+
+  // Relations (SetNull: audit rows survive even if the parent record is hard-deleted)
+  document Document?  @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  employee Employee?  @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  admin    AdminUser? @relation(fields: [adminId], references: [id], onDelete: SetNull)
+
+  @@index([documentId])
+  @@index([employeeId])
+  @@index([adminId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("document_logs")
+}
+
+/// Model: ປະຫວັດການຍິງແຈ້ງເຕືອນ (Notification Dispatch History - ใช้ BigInt Autoincrement)
+model NotificationLog {
+  id           BigInt                 @id @default(autoincrement())
+  documentId   String?                @map("document_id") @db.Uuid
+  title        String                 @db.VarChar(255)
+  body         String                 @db.Text
+  targetTopic  String                 @default("all_employees") @map("target_topic") @db.VarChar(100) // Broadcast channel
+  status       NotificationSentStatus @default(PENDING)
+  messageId    String?                @map("message_id") @db.VarChar(255) // FCM message ID returned on success
+  errorMessage String?                @map("error_message") @db.Text      // FCM error on failure
+  isManual     Boolean                @default(false) @map("is_manual")   // false = auto on PUBLISH, true = manual trigger
+  sentById     String?                @map("sent_by_id") @db.Uuid
+  createdAt    DateTime               @default(now()) @map("created_at") @db.Timestamptz
+  // NOTE: FCM topic sends do not report per-device delivery counts, so no success/failure counters are stored.
+
+  // Relations
+  document Document?  @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  sentBy   AdminUser? @relation(fields: [sentById], references: [id], onDelete: SetNull)
+
+  @@index([documentId])
+  @@index([sentById])
+  @@index([createdAt])
+  @@map("notification_logs")
+}
+
+/// Model: Admin Refresh Token (Rotation + Reuse Detection)
+model RefreshToken {
+  id           String    @id @default(uuid()) @db.Uuid
+  adminId      String    @map("admin_id") @db.Uuid
+  tokenHash    String    @unique @map("token_hash") @db.VarChar(64) // SHA-256 hex of the raw token
+  familyId     String    @map("family_id") @db.Uuid                 // Same value for every token in one login session chain
+  replacedById String?   @map("replaced_by_id") @db.Uuid
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz          // createdAt + 7 days
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz
+  ipAddress    String?   @map("ip_address") @db.VarChar(45)
+  userAgent    String?   @map("user_agent") @db.Text
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  // Relations
+  admin AdminUser @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@index([adminId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
