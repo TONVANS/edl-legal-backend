@@ -1,6 +1,9 @@
-import { Injectable } from '@nestjs/common';
-import { Employee } from '../../generated/prisma/client';
+import { Injectable, Logger } from '@nestjs/common';
+import { DeviceType, Employee } from '../../generated/prisma/client';
+import { FcmMessagingService } from '../notifications/fcm-messaging.service';
+import { BROADCAST_TOPIC } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { SyncDeviceDto } from './dto/sync-device.dto';
 
 export interface EmployeeClaims {
   employeeId: string;
@@ -11,9 +14,19 @@ export interface EmployeeClaims {
   phone?: string;
 }
 
+export interface SyncDeviceResult {
+  id: string;
+  platform: DeviceType;
+}
+
 @Injectable()
 export class EmployeesService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly logger = new Logger(EmployeesService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly messaging: FcmMessagingService,
+  ) {}
 
   /**
    * Called by EmployeeJwtStrategy on every mobile request. Maps the EDL
@@ -75,5 +88,58 @@ export class EmployeesService {
         ...(phoneChanged ? { phone: claims.phone } : {}),
       },
     });
+  }
+
+  /**
+   * Registers or updates active device FCM token for an authenticated employee,
+   * subscribing the token to the 'all_employees' broadcast topic and unsubscribing
+   * the previous token if it changed (TOR §2.4, §6.4.3).
+   */
+  async syncDevice(
+    employee: { id: string; employeeId?: string },
+    dto: SyncDeviceDto,
+  ): Promise<SyncDeviceResult> {
+    const employeeId = employee.id;
+    this.logger.log(`Syncing device for employee internal ID: ${employeeId}`);
+
+    const previous = await this.prisma.employee.findUnique({
+      where: { id: employeeId },
+      select: { fcmToken: true },
+    });
+
+    const platform = dto.platform ?? DeviceType.ANDROID;
+
+    const updated = await this.prisma.employee.update({
+      where: { id: employeeId },
+      data: {
+        fcmToken: dto.fcmToken,
+        platform,
+        isActive: true,
+      },
+      select: {
+        id: true,
+        platform: true,
+      },
+    });
+
+    if (previous?.fcmToken && previous.fcmToken !== dto.fcmToken) {
+      try {
+        await this.messaging.unsubscribeFromTopic(
+          previous.fcmToken,
+          BROADCAST_TOPIC,
+        );
+      } catch (err: unknown) {
+        this.logger.warn(
+          `Failed to unsubscribe previous FCM token for employee ${employeeId}: ${(err as Error)?.message}`,
+        );
+      }
+    }
+
+    await this.messaging.subscribeToTopic(dto.fcmToken, BROADCAST_TOPIC);
+
+    return {
+      id: updated.id,
+      platform: updated.platform,
+    };
   }
 }

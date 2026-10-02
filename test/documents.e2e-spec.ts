@@ -78,6 +78,8 @@ function cleanTestStorage(): void {
   fs.rmSync(path.join(TEST_STORAGE_ROOT, 'documents'), {
     recursive: true,
     force: true,
+    maxRetries: 5,
+    retryDelay: 100,
   });
 }
 
