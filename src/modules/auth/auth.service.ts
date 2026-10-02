@@ -1,4 +1,10 @@
-import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  OnModuleInit,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
@@ -15,10 +21,11 @@ import { RefreshTokenService } from './refresh-token.service';
 const INVALID_CREDENTIALS = 'Invalid username or password';
 
 @Injectable()
-export class AuthService {
+export class AuthService implements OnModuleInit {
   private readonly logger = new Logger(AuthService.name);
   private readonly accessTtlSeconds: number;
-  private dummyHash?: Promise<string>;
+  /** Hash verified for unknown usernames so timing does not reveal them. */
+  private dummyHash = '';
 
   constructor(
     private readonly prisma: PrismaService,
@@ -30,6 +37,12 @@ export class AuthService {
     this.accessTtlSeconds = parseDurationSeconds(
       config.getOrThrow<string>('JWT_ADMIN_ACCESS_TTL'),
     );
+  }
+
+  async onModuleInit(): Promise<void> {
+    this.dummyHash = await argon2.hash('dummy-password-for-timing', {
+      type: argon2.argon2id,
+    });
   }
 
   async login(
@@ -44,7 +57,7 @@ export class AuthService {
     // Always run one argon2 verification so the response time does not
     // reveal whether the username exists.
     const passwordOk = await this.verifyPassword(
-      admin?.passwordHash ?? (await this.getDummyHash()),
+      admin?.passwordHash ?? this.dummyHash,
       password,
     );
 
@@ -98,6 +111,43 @@ export class AuthService {
     return this.toProfile(admin);
   }
 
+  /**
+   * Self-service password change. Revokes every refresh token of the admin,
+   * so all sessions (including this one) must log in again.
+   */
+  async changePassword(
+    adminId: string,
+    currentPassword: string,
+    newPassword: string,
+    meta: RequestMeta,
+  ): Promise<void> {
+    const admin = await this.prisma.adminUser.findUnique({
+      where: { id: adminId },
+    });
+    if (!admin || !admin.isActive) {
+      throw new UnauthorizedException();
+    }
+    if (!(await this.verifyPassword(admin.passwordHash, currentPassword))) {
+      // 400 (not 401): the session itself is valid, clients must not treat
+      // this as an expired token.
+      throw new BadRequestException('Current password is incorrect');
+    }
+    const passwordHash = await argon2.hash(newPassword, {
+      type: argon2.argon2id,
+    });
+    await this.prisma.adminUser.update({
+      where: { id: adminId },
+      data: { passwordHash },
+    });
+    await this.refreshTokens.revokeAllForAdmin(adminId);
+    await this.audit.logAndWait({
+      action: AuditAction.USER_UPDATE,
+      adminId,
+      details: { passwordChanged: true },
+      ...meta,
+    });
+  }
+
   private async buildSession(
     admin: AdminUser,
     refreshToken: string,
@@ -137,12 +187,5 @@ export class AuthService {
     } catch {
       return false; // malformed hash
     }
-  }
-
-  private getDummyHash(): Promise<string> {
-    this.dummyHash ??= argon2.hash('dummy-password-for-timing', {
-      type: argon2.argon2id,
-    });
-    return this.dummyHash;
   }
 }

@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import appConfig from './config/app.config';
 import { AppThrottlerModule } from './config/throttler.config';
 import { validationSchema } from './config/validation.schema';
+import { AdminUsersModule } from './modules/admin-users/admin-users.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { HealthModule } from './modules/health/health.module';
@@ -20,6 +21,7 @@ import { PrismaModule } from './modules/prisma/prisma.module';
     PrismaModule,
     AuditModule,
     AuthModule,
+    AdminUsersModule,
     HealthModule,
   ],
 })

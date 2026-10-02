@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   HttpCode,
+  Patch,
   Post,
   Req,
   Res,
@@ -22,6 +23,7 @@ import {
   REFRESH_COOKIE_PATH,
 } from './auth.constants';
 import { AuthService } from './auth.service';
+import { ChangePasswordDto } from './dto/change-password.dto';
 import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import type { AdminProfile, AuthSession } from './interfaces';
@@ -104,6 +106,29 @@ export class AuthController {
   @UseGuards(AdminJwtGuard)
   me(@CurrentUser('id') adminId: string): Promise<AdminProfile> {
     return this.auth.getProfile(adminId);
+  }
+
+  @Patch('me/password')
+  @HttpCode(200)
+  @ApiBearerAuth('admin')
+  @UseGuards(AdminJwtGuard, ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async changePassword(
+    @CurrentUser('id') adminId: string,
+    @Body() dto: ChangePasswordDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<{ success: true }> {
+    await this.auth.changePassword(
+      adminId,
+      dto.currentPassword,
+      dto.newPassword,
+      getRequestMeta(req),
+    );
+    // Refresh tokens are revoked: drop the cookies, the client must log in again.
+    res.clearCookie(ACCESS_COOKIE, this.cookieOptions('/'));
+    res.clearCookie(REFRESH_COOKIE, this.cookieOptions(REFRESH_COOKIE_PATH));
+    return { success: true };
   }
 
   private respond(res: Response, session: AuthSession): AuthResponse {
