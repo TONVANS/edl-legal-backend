@@ -4,16 +4,19 @@ import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { parseDurationSeconds } from '../../common/utils/duration';
 import { AppThrottlerModule } from '../../config/throttler.config';
+import { EmployeesModule } from '../employees/employees.module';
 import { ADMIN_AUDIENCE } from './auth.constants';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { RefreshTokenService } from './refresh-token.service';
 import { AdminJwtStrategy } from './strategies/admin-jwt.strategy';
+import { EmployeeJwtStrategy } from './strategies/employee-jwt.strategy';
 
 @Module({
   imports: [
     PassportModule,
     AppThrottlerModule,
+    EmployeesModule,
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
@@ -30,7 +33,12 @@ import { AdminJwtStrategy } from './strategies/admin-jwt.strategy';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, RefreshTokenService, AdminJwtStrategy],
+  providers: [
+    AuthService,
+    RefreshTokenService,
+    AdminJwtStrategy,
+    EmployeeJwtStrategy,
+  ],
   exports: [RefreshTokenService],
 })
 export class AuthModule {}

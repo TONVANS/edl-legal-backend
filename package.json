@@ -24,7 +24,8 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "prisma db seed",
-    "db:check-locale": "tsx scripts/check-db-locale.ts"
+    "db:check-locale": "tsx scripts/check-db-locale.ts",
+    "dev:employee-token": "tsx scripts/dev-employee-token.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",
