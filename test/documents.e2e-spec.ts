@@ -11,6 +11,7 @@ import {
   ConfidentialityLevel,
   DocumentStatus,
 } from '../src/generated/prisma/client';
+import { AuditService } from '../src/modules/audit/audit.service';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
 import { resetDb } from './utils/reset-db';
 import { createTestApp } from './utils/test-app';
@@ -83,6 +84,7 @@ function cleanTestStorage(): void {
 describe('Documents (e2e)', () => {
   let app: NestExpressApplication;
   let prisma: PrismaService;
+  let audit: AuditService;
   let config: ConfigService;
   let adminId: string;
   let adminToken: string;
@@ -102,7 +104,6 @@ describe('Documents (e2e)', () => {
   const data = <T>(res: request.Response) => (res.body as { data: T }).data;
   const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
   const storedFiles = () => listFiles(TEST_STORAGE_ROOT);
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
   async function createAdmin(username: string, role: AdminRole) {
     return prisma.adminUser.create({
@@ -187,7 +188,7 @@ describe('Documents (e2e)', () => {
   }
 
   async function auditRows(action: string, documentId?: string) {
-    await sleep(150); // fire-and-forget writers need a moment
+    await audit.flush();
     return prisma.documentLog.findMany({
       where: { action, ...(documentId && { documentId }) },
       orderBy: { id: 'asc' },
@@ -199,7 +200,7 @@ describe('Documents (e2e)', () => {
 
   beforeAll(async () => {
     cleanTestStorage();
-    ({ app, prisma } = await createTestApp());
+    ({ app, prisma, audit } = await createTestApp());
     config = app.get(ConfigService);
     expect(path.resolve(config.getOrThrow<string>('STORAGE_LOCAL_ROOT'))).toBe(
       TEST_STORAGE_ROOT,
@@ -415,6 +416,10 @@ describe('Documents (e2e)', () => {
       await upload({ summary: 'x'.repeat(10001) }).expect(400);
       await upload({ effectiveDate: 'not-a-date' }).expect(400);
       await upload({ effectiveDate: '2026-03-01T00:00:00' }).expect(400); // no zone
+      await upload({ effectiveDate: '2026-02-30' }).expect(400); // impossible calendar date
+      await upload({ effectiveDate: '2026-01-01T24:00Z' }).expect(400);
+      await upload({ effectiveDate: '0000-01-01' }).expect(400);
+      await upload({ effectiveDate: '9999-12-31T18:00:00Z' }).expect(400); // year 10000 in Vientiane
       await upload({ categoryId: 'abc' }).expect(400);
       await upload({ typeId: 'abc' }).expect(400);
       await upload({ confidentialityLevel: 'TOP' }).expect(400);
@@ -423,6 +428,20 @@ describe('Documents (e2e)', () => {
         effectiveDate: '2026-03-01T00:00:00Z',
         expiryDate: '2026-02-28T00:00:00Z',
       }).expect(400);
+      expect(storedFiles()).toHaveLength(0);
+      expect(await prisma.document.count()).toBe(0);
+    });
+
+    it('rejects uploads exceeding multer field limits with 400', async () => {
+      const extraFields: Record<string, string> = {};
+      for (let i = 0; i < 21; i++) {
+        extraFields[`extraField${i}`] = 'val';
+      }
+      await upload(extraFields).expect(400);
+      expect(storedFiles()).toHaveLength(0);
+      expect(await prisma.document.count()).toBe(0);
+
+      await upload({ summary: 'a'.repeat(1024 * 1024 + 10) }).expect(400);
       expect(storedFiles()).toHaveLength(0);
       expect(await prisma.document.count()).toBe(0);
     });
@@ -890,6 +909,23 @@ describe('Documents (e2e)', () => {
         effectiveDate: '2031-01-01T00:00:00Z',
         expiryDate: '',
       }).expect(200);
+
+      // Date validation on PATCH (multipart and JSON)
+      await patch({ effectiveDate: '2026-02-30' }).expect(400);
+      await patch({ expiryDate: '2026-02-30' }).expect(400);
+      await patch({ effectiveDate: '0000-01-01' }).expect(400);
+      await patch({ effectiveDate: '9999-12-31T18:00:00Z' }).expect(400);
+
+      await http()
+        .patch(`${DOCUMENTS}/${doc.id}`)
+        .set(auth(officerToken))
+        .send({ effectiveDate: '2026-02-30' })
+        .expect(400);
+      await http()
+        .patch(`${DOCUMENTS}/${doc.id}`)
+        .set(auth(officerToken))
+        .send({ expiryDate: '2026-02-30' })
+        .expect(400);
     });
 
     it('returns 404 for deleted documents and 400 for a bad id', async () => {

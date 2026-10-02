@@ -143,4 +143,28 @@ describe('AuditService', () => {
 
     expect(finished).toBe(true);
   });
+
+  it('flush() waits for in-flight fire-and-forget writes', async () => {
+    let finished = 0;
+    create.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      finished += 1;
+    });
+
+    service.log({ action: AuditAction.LOGIN, adminId: ADMIN_ID });
+    service.log({ action: AuditAction.VIEW, adminId: ADMIN_ID });
+    expect(finished).toBe(0);
+    await service.flush();
+
+    expect(finished).toBe(2);
+  });
+
+  it('flush() resolves immediately when nothing is pending, even after failures', async () => {
+    await expect(service.flush()).resolves.toBeUndefined();
+
+    create.mockRejectedValue(new Error('db down'));
+    service.log({ action: AuditAction.LOGIN, adminId: ADMIN_ID });
+    await expect(service.flush()).resolves.toBeUndefined();
+    await expect(service.flush()).resolves.toBeUndefined();
+  });
 });

@@ -153,22 +153,109 @@ describe('sendPdfStream', () => {
     expect(res.headersSent).toBe(false);
   });
 
-  it('destroys the response without throwing when the stream fails mid-flight', async () => {
-    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+  it.each(['', '   '])(
+    'treats an empty Range header (%j) as no range',
+    async (rangeHeader) => {
+      const get: jest.Mock = jest
+        .fn()
+        .mockResolvedValue(Readable.from([content]));
+      const res = new FakeResponse();
+
+      const result = await sendPdfStream(asRes(res), {
+        ...base,
+        rangeHeader,
+        storage: storageOf(get),
+      });
+      await finished(res);
+
+      expect(result).toEqual({ status: 200, start: 0 });
+      expect(get).toHaveBeenCalledWith(base.key, undefined);
+      expect(res.statusCode).toBe(200);
+      expect(Buffer.concat(res.body)).toEqual(content);
+    },
+  );
+
+  it('maps an ENOENT raised when the lazy stream opens to NotFound, writing nothing', async () => {
     const source = new Readable({
       read() {
-        this.push(content.subarray(0, 4));
-        this.destroy(new Error('disk gone'));
+        const error: NodeJS.ErrnoException = new Error('no such file');
+        error.code = 'ENOENT';
+        this.destroy(error);
       },
     });
     const get: jest.Mock = jest.fn().mockResolvedValue(source);
     const res = new FakeResponse();
-    // Headers are considered sent once the first chunk was written.
-    res.headersSent = true;
+    const endSpy = jest.spyOn(res, 'end');
+
+    const attempt = sendPdfStream(asRes(res), {
+      ...base,
+      storage: storageOf(get),
+    });
+
+    await expect(attempt).rejects.toBeInstanceOf(NotFoundException);
+    await expect(attempt).rejects.toThrow('File not found in storage');
+    expect(source.destroyed).toBe(true);
+    expect(res.headers).toEqual({});
+    expect(res.statusCode).toBe(0);
+    expect(res.headersSent).toBe(false);
+    expect(res.destroyed).toBe(false);
+    expect(endSpy).not.toHaveBeenCalled();
+  });
+
+  it('rethrows any other error raised before the first byte, leaving the response intact', async () => {
+    const failure = new Error('EIO: i/o error');
+    const source = new Readable({
+      read() {
+        this.destroy(failure);
+      },
+    });
+    const get: jest.Mock = jest.fn().mockResolvedValue(source);
+    const res = new FakeResponse();
+
+    await expect(
+      sendPdfStream(asRes(res), { ...base, storage: storageOf(get) }),
+    ).rejects.toBe(failure);
+    expect(source.destroyed).toBe(true);
+    expect(res.headers).toEqual({});
+    expect(res.headersSent).toBe(false);
+    expect(res.destroyed).toBe(false);
+  });
+
+  it('serves an empty stream without hanging', async () => {
+    const get: jest.Mock = jest.fn().mockResolvedValue(Readable.from([]));
+    const res = new FakeResponse();
+
+    const result = await sendPdfStream(asRes(res), {
+      ...base,
+      storage: storageOf(get),
+    });
+    await finished(res);
+
+    expect(result).toMatchObject({ status: 200 });
+  });
+
+  it('destroys the response without throwing when the stream fails mid-flight', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    let reads = 0;
+    const source = new Readable({
+      read() {
+        reads += 1;
+        if (reads === 1) {
+          this.push(content.subarray(0, 4));
+        } else {
+          // Fail only after the first chunk has reached the client.
+          setTimeout(() => this.destroy(new Error('disk gone')), 10);
+        }
+      },
+    });
+    const get: jest.Mock = jest.fn().mockResolvedValue(source);
+    const res = new FakeResponse();
 
     await expect(
       sendPdfStream(asRes(res), { ...base, storage: storageOf(get) }),
     ).resolves.toMatchObject({ status: 200 });
+    await finished(res);
+    expect(res.headersSent).toBe(true);
     expect(res.destroyed).toBe(true);
     expect(source.destroyed).toBe(true);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('disk gone'));

@@ -17,14 +17,26 @@ export interface AuditEntry {
 export class AuditService {
   private readonly logger = new Logger(AuditService.name);
 
+  private readonly pending = new Set<Promise<void>>();
+
   constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Resolves once every audit write started so far has finished (writes never
+   * reject). Lets tests drain fire-and-forget inserts before truncating tables.
+   */
+  async flush(): Promise<void> {
+    while (this.pending.size > 0) {
+      await Promise.all([...this.pending]);
+    }
+  }
 
   /**
    * Fire-and-forget audit write. Throws synchronously only for a programming
    * error (invalid actor); database failures are logged and never propagate.
    */
   log(entry: AuditEntry): void {
-    void this.write(entry);
+    void this.track(this.write(entry));
   }
 
   /**
@@ -33,6 +45,12 @@ export class AuditService {
    */
   logAndWait(entry: AuditEntry): Promise<void> {
     return this.write(entry);
+  }
+
+  private track(write: Promise<void>): Promise<void> {
+    this.pending.add(write);
+    void write.finally(() => this.pending.delete(write));
+    return write;
   }
 
   private write(entry: AuditEntry): Promise<void> {

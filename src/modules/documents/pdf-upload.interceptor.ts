@@ -16,7 +16,13 @@ export const FILE_TOO_LARGE_MESSAGE = 'File exceeds 50 MB limit';
 
 const MulterFileInterceptor = FileInterceptor('file', {
   storage: memoryStorage(),
-  limits: { fileSize: MAX_PDF_SIZE, files: 1 },
+  limits: {
+    fileSize: MAX_PDF_SIZE,
+    files: 1,
+    fields: 20,
+    parts: 21,
+    fieldSize: 1024 * 1024,
+  },
 });
 
 /**
