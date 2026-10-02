@@ -176,6 +176,21 @@ describe('Auth (e2e)', () => {
       expect(await findAudit('LOGIN', { adminId })).toHaveLength(1);
     });
 
+    it('looks the username up case-insensitively and ignores surrounding whitespace', async () => {
+      for (const username of ['ROOT', 'Root', '  root  ']) {
+        const res = await login(username).expect(200);
+        expect((res.body as { data: AuthData }).data.user.username).toBe(
+          'root',
+        );
+      }
+      // Unknown names (in any case) still produce no audit row.
+      await login('NoBody').expect(401);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(
+        await prisma.documentLog.count({ where: { action: 'LOGIN_FAILED' } }),
+      ).toBe(0);
+    });
+
     it('rejects a wrong password with 401 and audits LOGIN_FAILED for that admin', async () => {
       const res = await login('root', 'wrong-password').expect(401);
 

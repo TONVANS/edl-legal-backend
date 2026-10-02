@@ -307,6 +307,20 @@ describe('RefreshTokenService', () => {
       });
     });
 
+    it('revokeAllForAdmin uses the given transaction client instead of the default one', async () => {
+      const txUpdateMany = jest.fn().mockResolvedValue({ count: 2 });
+
+      await service.revokeAllForAdmin(ADMIN_ID, {
+        refreshToken: { updateMany: txUpdateMany },
+      } as never);
+
+      expect(txUpdateMany).toHaveBeenCalledWith({
+        where: { adminId: ADMIN_ID, revokedAt: null },
+        data: { revokedAt: expect.any(Date) as unknown },
+      });
+      expect(updateMany).not.toHaveBeenCalled();
+    });
+
     it('revokeFamilyOfToken revokes the family when the token belongs to the admin', async () => {
       findUnique.mockResolvedValue(storedToken());
 

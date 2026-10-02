@@ -1,9 +1,11 @@
+import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import * as argon2 from 'argon2';
 import request from 'supertest';
 import { AdminRole } from '../src/generated/prisma/client';
+import { RefreshTokenService } from '../src/modules/auth/refresh-token.service';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
 import { resetDb } from './utils/reset-db';
 import { createTestApp } from './utils/test-app';
@@ -216,8 +218,10 @@ describe('Admin users (e2e)', () => {
       });
       expect(audit[0].details).not.toContain(valid.password);
 
-      // The new user can log in right away.
+      // The new user can log in right away, in any username case.
       await loginOk('new.user-1', valid.password);
+      await loginOk('New.User-1', valid.password);
+      await loginOk('NEW.USER-1', valid.password);
     });
 
     it('creates an ADMIN when asked to', async () => {
@@ -648,6 +652,86 @@ describe('Admin users (e2e)', () => {
           where: { role: 'ADMIN', isActive: true },
         }),
       ).toBe(1);
+    });
+  });
+
+  describe('atomic revocation', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    const failRevocation = () => {
+      // The forced failure is logged by the exception filter: keep output clean.
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      return jest
+        .spyOn(app.get(RefreshTokenService), 'revokeAllForAdmin')
+        .mockRejectedValueOnce(new Error('revoke failed'));
+    };
+
+    it('rolls back a deactivation / role change when revoking sessions fails (no audit row)', async () => {
+      const root = await loginOk('root');
+      const officer = await loginOk('officer');
+
+      failRevocation();
+      await api('patch', `${BASE}/${officerId}`, root.accessToken, {
+        isActive: false,
+        role: 'ADMIN',
+      }).expect(500);
+
+      const stored = await prisma.adminUser.findUniqueOrThrow({
+        where: { id: officerId },
+      });
+      expect(stored).toMatchObject({ isActive: true, role: 'OFFICER' });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(
+        await prisma.documentLog.count({ where: { action: 'USER_UPDATE' } }),
+      ).toBe(0);
+      // Sessions are untouched and the officer is still usable.
+      await http()
+        .post('/api/v1/auth/refresh')
+        .set('X-Forwarded-For', nextIp())
+        .send({ refreshToken: officer.refreshToken })
+        .expect(200);
+    });
+
+    it('rolls back a password reset when revoking sessions fails', async () => {
+      const root = await loginOk('root');
+      const before = await prisma.adminUser.findUniqueOrThrow({
+        where: { id: officerId },
+      });
+
+      failRevocation();
+      await api(
+        'post',
+        `${BASE}/${officerId}/reset-password`,
+        root.accessToken,
+        { newPassword: NEW_PASSWORD },
+      ).expect(500);
+
+      const after = await prisma.adminUser.findUniqueOrThrow({
+        where: { id: officerId },
+      });
+      expect(after.passwordHash).toBe(before.passwordHash);
+      await loginOk('officer', PASSWORD);
+    });
+
+    it('rolls back a self password change when revoking sessions fails', async () => {
+      const session = await loginOk('officer');
+      const before = await prisma.adminUser.findUniqueOrThrow({
+        where: { id: officerId },
+      });
+
+      failRevocation();
+      await api('patch', '/api/v1/auth/me/password', session.accessToken, {
+        currentPassword: PASSWORD,
+        newPassword: NEW_PASSWORD,
+      }).expect(500);
+
+      const after = await prisma.adminUser.findUniqueOrThrow({
+        where: { id: officerId },
+      });
+      expect(after.passwordHash).toBe(before.passwordHash);
+      await loginOk('officer', PASSWORD);
     });
   });
 

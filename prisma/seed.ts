@@ -15,11 +15,17 @@ async function seedCategories(prisma: PrismaClient): Promise<void> {
   console.log(`Seeded ${SEED_CATEGORIES.length} document categories`);
 }
 
-async function seedAdmin(prisma: PrismaClient): Promise<void> {
-  const username = process.env.SEED_ADMIN_USERNAME;
-  const email = process.env.SEED_ADMIN_EMAIL;
-  const password = process.env.SEED_ADMIN_PASSWORD;
-  const fullName = process.env.SEED_ADMIN_FULLNAME;
+/** Exported for the e2e test; `env` defaults to the process environment. */
+export async function seedAdmin(
+  prisma: PrismaClient,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
+  // Stored lower-cased, like users created through the API: login and the
+  // admin-users service look usernames up lower-cased.
+  const username = env.SEED_ADMIN_USERNAME?.trim().toLowerCase();
+  const email = env.SEED_ADMIN_EMAIL?.trim().toLowerCase();
+  const password = env.SEED_ADMIN_PASSWORD;
+  const fullName = env.SEED_ADMIN_FULLNAME;
 
   if (!username || !email || !password || !fullName) {
     console.log(
@@ -62,7 +68,9 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error: unknown) => {
-  console.error(error);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((error: unknown) => {
+    console.error(error);
+    process.exit(1);
+  });
+}

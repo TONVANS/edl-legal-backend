@@ -50,6 +50,8 @@ export class AuthService implements OnModuleInit {
     password: string,
     meta: RequestMeta,
   ): Promise<AuthSession> {
+    // Usernames are stored lower-cased (admin-users service and seed).
+    username = username.trim().toLowerCase();
     const admin = await this.prisma.adminUser.findUnique({
       where: { username },
     });
@@ -135,11 +137,14 @@ export class AuthService implements OnModuleInit {
     const passwordHash = await argon2.hash(newPassword, {
       type: argon2.argon2id,
     });
-    await this.prisma.adminUser.update({
-      where: { id: adminId },
-      data: { passwordHash },
+    // Update and revocation commit together or not at all.
+    await this.prisma.$transaction(async (tx) => {
+      await tx.adminUser.update({
+        where: { id: adminId },
+        data: { passwordHash },
+      });
+      await this.refreshTokens.revokeAllForAdmin(adminId, tx);
     });
-    await this.refreshTokens.revokeAllForAdmin(adminId);
     await this.audit.logAndWait({
       action: AuditAction.USER_UPDATE,
       adminId,

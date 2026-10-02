@@ -2,7 +2,7 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import type { RequestMeta } from '../../common/utils/request-meta';
-import { AdminUser } from '../../generated/prisma/client';
+import { AdminUser, Prisma } from '../../generated/prisma/client';
 import { AuditAction } from '../audit/audit-action';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -114,9 +114,15 @@ export class RefreshTokenService {
     });
   }
 
-  /** Used when an admin is deactivated, changes role or password. */
-  async revokeAllForAdmin(adminId: string): Promise<void> {
-    await this.prisma.refreshToken.updateMany({
+  /**
+   * Used when an admin is deactivated, changes role or password. Pass the
+   * transaction client to make the revocation atomic with the change.
+   */
+  async revokeAllForAdmin(
+    adminId: string,
+    db: Pick<Prisma.TransactionClient, 'refreshToken'> = this.prisma,
+  ): Promise<void> {
+    await db.refreshToken.updateMany({
       where: { adminId, revokedAt: null },
       data: { revokedAt: new Date() },
     });

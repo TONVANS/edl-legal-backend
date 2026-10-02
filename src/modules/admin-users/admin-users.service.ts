@@ -142,16 +142,6 @@ export class AdminUsersService {
       return toAdminUserView(user); // nothing changed: no audit, no revocation
     }
 
-    // After the commit: deactivation must kill sessions, a role change forces
-    // a re-login. (The access token is already dead for a deactivated user:
-    // the admin-jwt strategy re-reads isActive/role on every request.)
-    if (
-      (after.isActive === false && before.isActive === true) ||
-      after.role !== undefined
-    ) {
-      await this.refreshTokens.revokeAllForAdmin(id);
-    }
-
     await this.audit.logAndWait({
       action: AuditAction.USER_UPDATE,
       adminId: actorId,
@@ -171,9 +161,10 @@ export class AdminUsersService {
       type: argon2.argon2id,
     });
     try {
-      await this.prisma.adminUser.update({
-        where: { id },
-        data: { passwordHash },
+      // Update and revocation commit together or not at all.
+      await this.prisma.$transaction(async (tx) => {
+        await tx.adminUser.update({ where: { id }, data: { passwordHash } });
+        await this.refreshTokens.revokeAllForAdmin(id, tx);
       });
     } catch (error) {
       if (
@@ -184,7 +175,6 @@ export class AdminUsersService {
       }
       throw error;
     }
-    await this.refreshTokens.revokeAllForAdmin(id);
     await this.audit.logAndWait({
       action: AuditAction.USER_UPDATE,
       adminId: actorId,
@@ -261,6 +251,18 @@ export class AdminUsersService {
     }
 
     const user = await tx.adminUser.update({ where: { id }, data: after });
+
+    // Same transaction as the update, so a failed revocation rolls the change
+    // back instead of leaving a deactivated/demoted user with live sessions.
+    // Deactivation must kill sessions, a role change forces a re-login. (The
+    // access token is already dead for a deactivated user: the admin-jwt
+    // strategy re-reads isActive/role on every request.)
+    if (
+      (after.isActive === false && before.isActive === true) ||
+      after.role !== undefined
+    ) {
+      await this.refreshTokens.revokeAllForAdmin(id, tx);
+    }
     return { user, before, after };
   }
 
