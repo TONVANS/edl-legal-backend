@@ -109,6 +109,7 @@ describe('validationSchema (employee jwt)', () => {
     DATABASE_URL: 'postgresql://u:p@localhost:5432/db?schema=public',
     JWT_ADMIN_SECRET: 'a'.repeat(40),
     EDL_CORE_JWT_ISSUER: 'edl-core-dev',
+    STORAGE_LOCAL_ROOT: '/srv/edl-uploads',
   };
 
   it('requires at least one key source', () => {
@@ -137,6 +138,7 @@ describe('validationSchema (employee jwt)', () => {
     const { error } = validationSchema.validate({
       DATABASE_URL: base.DATABASE_URL,
       JWT_ADMIN_SECRET: base.JWT_ADMIN_SECRET,
+      STORAGE_LOCAL_ROOT: base.STORAGE_LOCAL_ROOT,
       EDL_CORE_JWT_SECRET: SECRET,
     });
     expect(error).toBeDefined();

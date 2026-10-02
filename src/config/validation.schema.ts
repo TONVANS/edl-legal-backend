@@ -33,4 +33,26 @@ export const validationSchema = Joi.object({
     .messages({
       'any.invalid': '{{#label}} must differ from JWT_ADMIN_SECRET',
     }),
+
+  // Document storage (Task 7)
+  STORAGE_DRIVER: Joi.string().valid('local', 's3').default('local'),
+  STORAGE_LOCAL_ROOT: Joi.string().when('STORAGE_DRIVER', {
+    is: 'local',
+    then: Joi.required(),
+  }),
+  S3_ENDPOINT: Joi.string()
+    .uri()
+    .when('STORAGE_DRIVER', { is: 's3', then: Joi.required() }),
+  S3_REGION: Joi.string().default('us-east-1'),
+  S3_BUCKET: Joi.string().default('edl-legal-docs'),
+  MINIO_ACCESS_KEY: Joi.string().when('STORAGE_DRIVER', {
+    is: 's3',
+    then: Joi.required(),
+  }),
+  MINIO_SECRET_KEY: Joi.string().when('STORAGE_DRIVER', {
+    is: 's3',
+    then: Joi.required(),
+  }),
+  // Empty disables server-side encryption
+  S3_SSE: Joi.string().allow('').default('AES256'),
 }).or('EDL_CORE_JWKS_URL', 'EDL_CORE_JWT_PUBLIC_KEY', 'EDL_CORE_JWT_SECRET');

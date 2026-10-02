@@ -8,6 +8,7 @@ import { AuditModule } from './modules/audit/audit.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { HealthModule } from './modules/health/health.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
+import { StorageModule } from './modules/storage/storage.module';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { PrismaModule } from './modules/prisma/prisma.module';
     AppThrottlerModule,
     PrismaModule,
     AuditModule,
+    StorageModule,
     AuthModule,
     AdminUsersModule,
     HealthModule,
