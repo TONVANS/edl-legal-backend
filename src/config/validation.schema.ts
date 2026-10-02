@@ -55,4 +55,13 @@ export const validationSchema = Joi.object({
   }),
   // Empty disables server-side encryption
   S3_SSE: Joi.string().valid('AES256', 'aws:kms', '').default('AES256'),
+
+  // Firebase Cloud Messaging (Task 12)
+  FIREBASE_PROJECT_ID: Joi.string(),
+  FIREBASE_CLIENT_EMAIL: Joi.string(),
+  FIREBASE_PRIVATE_KEY: Joi.string(),
+  FIREBASE_SERVICE_ACCOUNT_PATH: Joi.string(),
+  FCM_DRY_RUN: Joi.boolean().default(
+    (parent: { NODE_ENV?: string }) => parent.NODE_ENV !== 'production',
+  ),
 }).or('EDL_CORE_JWKS_URL', 'EDL_CORE_JWT_PUBLIC_KEY', 'EDL_CORE_JWT_SECRET');

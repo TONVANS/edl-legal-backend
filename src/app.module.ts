@@ -9,6 +9,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { CategoriesModule } from './modules/categories/categories.module';
 import { DocumentsModule } from './modules/documents/documents.module';
 import { HealthModule } from './modules/health/health.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
 import { StorageModule } from './modules/storage/storage.module';
 
@@ -28,6 +29,7 @@ import { StorageModule } from './modules/storage/storage.module';
     AdminUsersModule,
     CategoriesModule,
     DocumentsModule,
+    NotificationsModule,
     HealthModule,
   ],
 })
