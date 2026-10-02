@@ -1,0 +1,148 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Post,
+  Req,
+  Res,
+  UnauthorizedException,
+  UseGuards,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
+import type { CookieOptions, Request, Response } from 'express';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { AdminJwtGuard } from '../../common/guards/admin-jwt.guard';
+import { getRequestMeta } from '../../common/utils/request-meta';
+import {
+  ACCESS_COOKIE,
+  REFRESH_COOKIE,
+  REFRESH_COOKIE_PATH,
+} from './auth.constants';
+import { AuthService } from './auth.service';
+import { LoginDto } from './dto/login.dto';
+import { RefreshTokenDto } from './dto/refresh-token.dto';
+import type { AdminProfile, AuthSession } from './interfaces';
+
+interface AuthResponse {
+  accessToken: string;
+  accessTokenExpiresIn: number;
+  refreshToken: string;
+  user: AdminProfile;
+}
+
+@ApiTags('auth')
+@Controller('api/v1/auth')
+export class AuthController {
+  private readonly cookieSecure: boolean;
+
+  constructor(
+    private readonly auth: AuthService,
+    config: ConfigService,
+  ) {
+    this.cookieSecure = config.getOrThrow<boolean>('COOKIE_SECURE');
+  }
+
+  @Post('login')
+  @HttpCode(200)
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async login(
+    @Body() dto: LoginDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<AuthResponse> {
+    const session = await this.auth.login(
+      dto.username,
+      dto.password,
+      getRequestMeta(req),
+    );
+    return this.respond(res, session);
+  }
+
+  @Post('refresh')
+  @HttpCode(200)
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  async refresh(
+    @Body() dto: RefreshTokenDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<AuthResponse> {
+    const token = this.readRefreshToken(dto, req);
+    if (!token) {
+      throw new UnauthorizedException('Refresh token required');
+    }
+    const session = await this.auth.refresh(token, getRequestMeta(req));
+    return this.respond(res, session);
+  }
+
+  @Post('logout')
+  @HttpCode(200)
+  @ApiBearerAuth('admin')
+  @UseGuards(AdminJwtGuard)
+  async logout(
+    @CurrentUser('id') adminId: string,
+    @Body() dto: RefreshTokenDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<{ success: true }> {
+    await this.auth.logout(
+      adminId,
+      this.readRefreshToken(dto, req),
+      getRequestMeta(req),
+    );
+    res.clearCookie(ACCESS_COOKIE, this.cookieOptions('/'));
+    res.clearCookie(REFRESH_COOKIE, this.cookieOptions(REFRESH_COOKIE_PATH));
+    return { success: true };
+  }
+
+  @Get('me')
+  @ApiBearerAuth('admin')
+  @UseGuards(AdminJwtGuard)
+  me(@CurrentUser('id') adminId: string): Promise<AdminProfile> {
+    return this.auth.getProfile(adminId);
+  }
+
+  private respond(res: Response, session: AuthSession): AuthResponse {
+    res.cookie(ACCESS_COOKIE, session.accessToken, {
+      ...this.cookieOptions('/'),
+      maxAge: session.accessTokenExpiresIn * 1000,
+    });
+    res.cookie(REFRESH_COOKIE, session.refreshToken, {
+      ...this.cookieOptions(REFRESH_COOKIE_PATH),
+      maxAge: Math.max(0, session.refreshTokenExpiresAt.getTime() - Date.now()),
+    });
+    return {
+      accessToken: session.accessToken,
+      accessTokenExpiresIn: session.accessTokenExpiresIn,
+      refreshToken: session.refreshToken,
+      user: session.user,
+    };
+  }
+
+  private cookieOptions(path: string): CookieOptions {
+    return {
+      httpOnly: true,
+      sameSite: 'strict',
+      secure: this.cookieSecure,
+      path,
+    };
+  }
+
+  private readRefreshToken(
+    dto: RefreshTokenDto,
+    req: Request,
+  ): string | undefined {
+    if (dto.refreshToken) {
+      return dto.refreshToken;
+    }
+    const cookies = req.cookies as Record<string, unknown> | undefined;
+    const fromCookie = cookies?.[REFRESH_COOKIE];
+    return typeof fromCookie === 'string' && fromCookie.length > 0
+      ? fromCookie
+      : undefined;
+  }
+}

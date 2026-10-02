@@ -1,3 +1,4 @@
+import { Type } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { AppModule } from '../../src/app.module';
@@ -9,10 +10,18 @@ export interface TestApp {
   prisma: PrismaService;
 }
 
+export interface TestAppOptions {
+  /** Test-only controllers registered next to the real application. */
+  controllers?: Type<unknown>[];
+}
+
 /** Builds the full Nest app (same setup as main.ts) for e2e tests. */
-export async function createTestApp(): Promise<TestApp> {
+export async function createTestApp(
+  options: TestAppOptions = {},
+): Promise<TestApp> {
   const moduleRef = await Test.createTestingModule({
     imports: [AppModule],
+    controllers: options.controllers ?? [],
   }).compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>();
   configureApp(app);

@@ -119,6 +119,35 @@ describe('HttpExceptionFilter', () => {
     expect(stack).toBe(exception.stack);
   });
 
+  it('never throws when the cause is a circular object', () => {
+    const { host, response } = createHost();
+    const circular: Record<string, unknown> = { name: 'loop' };
+    circular.self = circular;
+    const exception = new ServiceUnavailableException('DB unavailable', {
+      cause: circular,
+    });
+
+    expect(() => filter.catch(exception, host)).not.toThrow();
+
+    expect(response.status).toHaveBeenCalledWith(503);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    const [message] = errorSpy.mock.calls[0] as [string];
+    expect(message).toContain('[object Object]');
+  });
+
+  it('includes the stack of an Error cause in the log', () => {
+    const { host } = createHost();
+    const cause = new Error('db down');
+    const exception = new ServiceUnavailableException('DB unavailable', {
+      cause,
+    });
+
+    filter.catch(exception, host);
+
+    const [message] = errorSpy.mock.calls[0] as [string];
+    expect(message).toContain(cause.stack);
+  });
+
   it('logs a custom 5xx HttpException exactly once', () => {
     const { host } = createHost();
 

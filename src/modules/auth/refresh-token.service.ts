@@ -1,0 +1,164 @@
+import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { createHash, randomBytes, randomUUID } from 'crypto';
+import type { RequestMeta } from '../../common/utils/request-meta';
+import { AdminUser } from '../../generated/prisma/client';
+import { AuditAction } from '../audit/audit-action';
+import { AuditService } from '../audit/audit.service';
+import { PrismaService } from '../prisma/prisma.service';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const INVALID_REFRESH_TOKEN = 'Invalid refresh token';
+
+export interface IssuedRefreshToken {
+  /** Raw token: only ever returned to the client, never stored. */
+  token: string;
+  expiresAt: Date;
+  familyId: string;
+}
+
+export interface RotatedRefreshToken {
+  admin: AdminUser;
+  token: string;
+  expiresAt: Date;
+}
+
+/** Thrown inside the rotation transaction when the conditional revoke lost. */
+class ConcurrentRotationError extends Error {}
+
+@Injectable()
+export class RefreshTokenService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
+    private readonly audit: AuditService,
+  ) {}
+
+  static hash(rawToken: string): string {
+    return createHash('sha256').update(rawToken).digest('hex');
+  }
+
+  /** Starts a new token family (one per login). */
+  async issue(adminId: string, meta: RequestMeta): Promise<IssuedRefreshToken> {
+    const familyId = randomUUID();
+    const { token, expiresAt } = await this.create(
+      this.prisma,
+      adminId,
+      familyId,
+      randomUUID(),
+      meta,
+    );
+    return { token, expiresAt, familyId };
+  }
+
+  /**
+   * Exchanges a refresh token for a new one in the same family. Presenting a
+   * revoked token (or losing a concurrent rotation) is treated as theft and
+   * revokes the whole family.
+   */
+  async rotate(
+    rawToken: string,
+    meta: RequestMeta,
+  ): Promise<RotatedRefreshToken> {
+    const record = await this.prisma.refreshToken.findUnique({
+      where: { tokenHash: RefreshTokenService.hash(rawToken) },
+      include: { admin: true },
+    });
+
+    if (!record || record.expiresAt.getTime() <= Date.now()) {
+      throw new UnauthorizedException(INVALID_REFRESH_TOKEN);
+    }
+    if (record.revokedAt) {
+      return this.rejectReuse(record, meta);
+    }
+    if (!record.admin.isActive) {
+      await this.revokeFamily(record.familyId);
+      throw new UnauthorizedException(INVALID_REFRESH_TOKEN);
+    }
+
+    const newId = randomUUID();
+    try {
+      const next = await this.prisma.$transaction(async (tx) => {
+        // Conditional update: of two concurrent refreshes with the same
+        // token only one can flip revokedAt from NULL.
+        const { count } = await tx.refreshToken.updateMany({
+          where: { id: record.id, revokedAt: null },
+          data: { revokedAt: new Date(), replacedById: newId },
+        });
+        if (count !== 1) {
+          throw new ConcurrentRotationError();
+        }
+        return this.create(tx, record.adminId, record.familyId, newId, meta);
+      });
+      return { admin: record.admin, ...next };
+    } catch (error) {
+      if (error instanceof ConcurrentRotationError) {
+        return this.rejectReuse(record, meta);
+      }
+      throw error;
+    }
+  }
+
+  async revokeFamily(familyId: string): Promise<void> {
+    await this.prisma.refreshToken.updateMany({
+      where: { familyId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+  }
+
+  /** Used when an admin is deactivated (Task 5). */
+  async revokeAllForAdmin(adminId: string): Promise<void> {
+    await this.prisma.refreshToken.updateMany({
+      where: { adminId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+  }
+
+  /** Logout: revokes the family of `rawToken` if it belongs to `adminId`. */
+  async revokeFamilyOfToken(rawToken: string, adminId: string): Promise<void> {
+    const record = await this.prisma.refreshToken.findUnique({
+      where: { tokenHash: RefreshTokenService.hash(rawToken) },
+    });
+    if (record && record.adminId === adminId) {
+      await this.revokeFamily(record.familyId);
+    }
+  }
+
+  private async rejectReuse(
+    record: { id: string; adminId: string; familyId: string },
+    meta: RequestMeta,
+  ): Promise<never> {
+    await this.revokeFamily(record.familyId);
+    this.audit.log({
+      action: AuditAction.TOKEN_REUSE,
+      adminId: record.adminId,
+      details: { familyId: record.familyId, tokenId: record.id },
+      ...meta,
+    });
+    throw new UnauthorizedException(INVALID_REFRESH_TOKEN);
+  }
+
+  private async create(
+    db: Pick<PrismaService, 'refreshToken'>,
+    adminId: string,
+    familyId: string,
+    id: string,
+    meta: RequestMeta,
+  ): Promise<{ token: string; expiresAt: Date }> {
+    const token = randomBytes(48).toString('base64url');
+    const ttlDays = this.config.getOrThrow<number>('REFRESH_TOKEN_TTL_DAYS');
+    const expiresAt = new Date(Date.now() + ttlDays * DAY_MS);
+    await db.refreshToken.create({
+      data: {
+        id,
+        adminId,
+        tokenHash: RefreshTokenService.hash(token),
+        familyId,
+        expiresAt,
+        ipAddress: meta.ipAddress ?? null,
+        userAgent: meta.userAgent ?? null,
+      },
+    });
+    return { token, expiresAt };
+  }
+}

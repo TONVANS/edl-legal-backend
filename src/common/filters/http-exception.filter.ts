@@ -22,9 +22,17 @@ function describeCause(cause: unknown): string | undefined {
     return undefined;
   }
   if (cause instanceof Error) {
-    return cause.message;
+    return cause.stack ?? cause.message;
   }
-  return typeof cause === 'string' ? cause : JSON.stringify(cause);
+  if (typeof cause === 'string') {
+    return cause;
+  }
+  try {
+    return JSON.stringify(cause) ?? Object.prototype.toString.call(cause);
+  } catch {
+    // Circular structures and BigInt values cannot be serialized.
+    return Object.prototype.toString.call(cause);
+  }
 }
 
 @Catch()

@@ -8,7 +8,7 @@ async function seedCategories(prisma: PrismaClient): Promise<void> {
   for (const category of SEED_CATEGORIES) {
     await prisma.documentCategory.upsert({
       where: { code: category.code },
-      update: { name: category.name, description: category.description },
+      update: {},
       create: { ...category },
     });
   }
