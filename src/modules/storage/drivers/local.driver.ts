@@ -53,7 +53,8 @@ export class LocalStorageDriver extends StorageService {
       await fs.promises.writeFile(tmp, buffer);
       await fs.promises.rename(tmp, target);
     } catch (error) {
-      await fs.promises.rm(tmp, { force: true });
+      // Cleanup is best effort: never mask the original write/rename error.
+      await fs.promises.rm(tmp, { force: true }).catch(() => undefined);
       throw error;
     }
     return key;

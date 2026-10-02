@@ -105,6 +105,31 @@ describe('S3StorageDriver', () => {
     );
   });
 
+  it('maps NotFound (HeadObject-style) to NotFoundException', async () => {
+    send.mockRejectedValue(
+      Object.assign(new Error('nope'), {
+        name: 'NotFound',
+        $metadata: { httpStatusCode: 404 },
+      }),
+    );
+    const driver = new S3StorageDriver(options);
+    await expect(driver.getObjectStream(KEY)).rejects.toThrow(
+      NotFoundException,
+    );
+  });
+
+  it('does not map other 404s such as NoSuchBucket', async () => {
+    const error = Object.assign(new Error('bucket missing'), {
+      name: 'NoSuchBucket',
+      $metadata: { httpStatusCode: 404 },
+    });
+    send.mockRejectedValue(error);
+    const driver = new S3StorageDriver(options);
+    const result = driver.getObjectStream(KEY);
+    await expect(result).rejects.toBe(error);
+    await expect(result).rejects.not.toBeInstanceOf(NotFoundException);
+  });
+
   it('propagates other storage errors', async () => {
     send.mockRejectedValue(
       Object.assign(new Error('boom'), {

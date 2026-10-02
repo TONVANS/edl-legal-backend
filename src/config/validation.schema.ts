@@ -54,5 +54,5 @@ export const validationSchema = Joi.object({
     then: Joi.required(),
   }),
   // Empty disables server-side encryption
-  S3_SSE: Joi.string().allow('').default('AES256'),
+  S3_SSE: Joi.string().valid('AES256', 'aws:kms', '').default('AES256'),
 }).or('EDL_CORE_JWKS_URL', 'EDL_CORE_JWT_PUBLIC_KEY', 'EDL_CORE_JWT_SECRET');

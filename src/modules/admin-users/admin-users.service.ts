@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import * as argon2 from 'argon2';
+import { escapeLike } from '../../common/utils/like-escape';
 import { paginated } from '../../common/utils/pagination';
 import type { PaginatedResponse } from '../../common/utils/pagination';
 import type { RequestMeta } from '../../common/utils/request-meta';
@@ -49,7 +50,8 @@ export class AdminUsersService {
     const { page, limit, role, isActive } = query;
     // Prisma does not escape LIKE wildcards in `contains`: do it here so
     // that `%` and `_` in the search text match literally.
-    const search = query.search?.trim().replace(/[\\%_]/g, '\\$&');
+    const trimmed = query.search?.trim();
+    const search = trimmed ? escapeLike(trimmed) : undefined;
     const where: Prisma.AdminUserWhereInput = {
       ...(role !== undefined && { role }),
       ...(isActive !== undefined && { isActive }),

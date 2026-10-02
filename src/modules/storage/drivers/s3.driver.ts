@@ -77,11 +77,10 @@ export class S3StorageDriver extends StorageService {
       return response.Body as Readable;
     } catch (error) {
       if (error instanceof NotFoundException) throw error;
-      const { name, $metadata } = error as {
-        name?: string;
-        $metadata?: { httpStatusCode?: number };
-      };
-      if (name === 'NoSuchKey' || $metadata?.httpStatusCode === 404) {
+      // Only a missing key is a 404 for the caller; other 404s (NoSuchBucket,
+      // ...) are configuration errors and must surface as 500.
+      const { name } = error as { name?: string };
+      if (name === 'NoSuchKey' || name === 'NotFound') {
         throw new NotFoundException('File not found in storage');
       }
       throw error;

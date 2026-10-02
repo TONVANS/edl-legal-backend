@@ -41,6 +41,17 @@ describe('LocalStorageDriver', () => {
     await expect(driver.deleteObject(key)).resolves.toBeUndefined();
   });
 
+  it('rethrows the original error when temp-file cleanup also fails', async () => {
+    const renameError = new Error('rename failed');
+    jest.spyOn(fs.promises, 'rename').mockRejectedValue(renameError);
+    jest.spyOn(fs.promises, 'rm').mockRejectedValue(new Error('rm failed'));
+    try {
+      await expect(driver.putPdf(content, 2026)).rejects.toBe(renameError);
+    } finally {
+      jest.restoreAllMocks();
+    }
+  });
+
   it('generates a unique key per upload', async () => {
     const a = await driver.putPdf(content, 2026);
     const b = await driver.putPdf(content, 2026);

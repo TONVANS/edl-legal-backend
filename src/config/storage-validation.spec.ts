@@ -64,4 +64,15 @@ describe('validationSchema (storage)', () => {
     expect(error).toBeUndefined();
     expect(value.S3_SSE).toBe('');
   });
+
+  it('accepts aws:kms and rejects unknown S3_SSE values', () => {
+    const s3 = {
+      STORAGE_DRIVER: 's3',
+      S3_ENDPOINT: 'http://10.0.0.3:9000',
+      MINIO_ACCESS_KEY: 'ak',
+      MINIO_SECRET_KEY: 'sk',
+    };
+    expect(validate({ ...s3, S3_SSE: 'aws:kms' }).error).toBeUndefined();
+    expect(validate({ ...s3, S3_SSE: 'AES128' }).error).toBeDefined();
+  });
 });
