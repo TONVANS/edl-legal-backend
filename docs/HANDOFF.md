@@ -1,9 +1,9 @@
 # EDL Legal Backend — Handoff for the Next Coding Agent
 
-> **Status as of 2026-10-02.**
-> **Phases 1–3 Backend Implementation: 100% Code Complete.**
-> All core backend tasks (Tasks 1 through 15) have been implemented, including mobile endpoints, streaming, bookmarks, and Swagger documentation.
-> Read this document to resume, verify, commit, and proceed to subsequent phases.
+> **Status as of 2026-10-03.**
+> **Phases 1–3 Backend: complete, committed and reviewed.** Tasks 1–15 are committed and the
+> whole-branch security review (§5) is done, with two fixes committed. The working tree is clean.
+> Next up is Phase 4 (HR Web Admin portal).
 
 ---
 
@@ -25,7 +25,7 @@ The backend service for the **EDL Legal & Internal Regulations Management Portal
 - **Framework:** NestJS 11 (CommonJS mode for Jest compatibility) & TypeScript strict
 - **Database & ORM:** PostgreSQL 17 / 16 (UTF-8, non-C/POSIX collation) with `pg_trgm`, Prisma **7.10** with `@prisma/adapter-pg`
 - **Package Manager & Runtime:** pnpm 10, Node.js 20+ / 24
-- **Testing:** Jest unit tests (29 suites, 274 tests) & Supertest e2e tests (13 suites, 208+ tests)
+- **Testing:** Jest unit tests (29 suites, 275 tests) & Supertest e2e tests (13 suites, 210 tests)
 - **Push Notifications:** Firebase Cloud Messaging (`firebase-admin`)
 - **Storage:** Pluggable `StorageService` (Local disk driver & S3 / MinIO driver with optional AES256 SSE)
 
@@ -47,45 +47,31 @@ The backend service for the **EDL Legal & Internal Regulations Management Portal
 | **11** | Lao full-text search acceptance suite, tone marks/vowels tests, `EXPLAIN` query plan verification | §2.2 items 3–5 | `7ab497b` ✅ |
 | **12** | Firebase Cloud Messaging integration, auto-broadcast on publish, notification history, manual push | §2.4, §6.1–6.3 | `0bb1493` ✅ |
 | **13** | Mobile device sync (`POST /api/v1/mobile/sync-device`), FCM topic subscription (`all_employees`) | §6.4 | `fdb275c` ✅ |
-| **14** | Mobile documents browsing, range streaming, attachment downloads, employee bookmarks | §2.3, §6.5 | **Implemented** (Staged) ✅ |
-| **15** | Swagger OpenAPI annotations polish across all controllers, root `README.md` documentation | §3.2 | **Implemented** (Working tree) ✅ |
+| **14** | Mobile documents browsing, range streaming, attachment downloads, employee bookmarks | §2.3, §6.5 | `177082c` ✅ |
+| **15** | Swagger OpenAPI annotations polish across all controllers, root `README.md` documentation | §3.2 | `3428a2e` ✅ |
+| **R** | Whole-branch review fixes: mobile search visibility composed as AND clause; publish hook no longer broadcasts CONFIDENTIAL/SECRET | §2.1, §6.5.1 | `6b9e736`, `02f7a1f` ✅ |
 
 ---
 
 ## 3. Current Working Tree & State
 
-Run `git status` inside `D:\EDMS\edl-legal-backend`:
+Clean. All work is committed on `feat/backend-phase-1-3` (not pushed, not merged).
 
-### Staged for Commit (Task 14):
-- `src/app.module.ts`: Registered `MobileModule` and `BookmarksModule`.
-- `src/modules/mobile/`:
-  - `mobile.module.ts`
-  - `mobile-documents.controller.ts`
-  - `mobile-documents.service.ts`
-  - `dto/search-mobile-documents.dto.ts`
-  - `mobile-documents.service.spec.ts` (8 unit tests)
-- `src/modules/bookmarks/`:
-  - `bookmarks.module.ts`
-  - `bookmarks.controller.ts`
-  - `bookmarks.service.ts`
-  - `dto/list-bookmarks-query.dto.ts`
-  - `bookmarks.service.spec.ts` (5 unit tests)
-- `test/mobile-documents.e2e-spec.ts` (9 comprehensive e2e tests)
+### Whole-branch review results (2026-10-03, `19d1e20..HEAD`)
+1. **Token isolation: OK.** Admin tokens are HS256 with `JWT_ADMIN_SECRET`, audience `edms-admin` and `typ: admin`.
+   The employee strategy uses a separate key source and rejects `typ: admin`. Joi config refuses
+   `EDL_CORE_JWT_SECRET === JWT_ADMIN_SECRET`. Every controller has the correct guard.
+2. **Confidentiality: OK after fix `6b9e736`.** Every mobile and bookmark query applies
+   `MOBILE_VISIBLE_DOCUMENT_WHERE`. Mobile search used to assign `where.OR` onto the spread
+   fragment, which would silently drop any future `OR` in the rule. It is now an `AND` of clauses.
+3. **FCM safety: bug fixed in `02f7a1f`.** `manualSend` already refused classified documents, but
+   the auto-broadcast on publish pushed the title and number of CONFIDENTIAL/SECRET documents to `all_employees`.
+   `FcmDocumentPublishHook` now skips any level outside `MOBILE_VISIBLE_CONFIDENTIALITY_LEVELS`.
+4. **Git hygiene: OK.** `.env`, `.env.test` and `credentials/` are ignored and untracked.
 
-### Unstaged Changes (Task 15):
-- `src/modules/admin-users/admin-users.controller.ts`: Added `@ApiOperation` and response decorators.
-- `src/modules/auth/auth.controller.ts`: Added Swagger decorators for `login`, `refresh`, `logout`, `me`, `changePassword`.
-- `src/modules/categories/categories.controller.ts`: Added Swagger decorators for all endpoints.
-- `src/modules/categories/document-types.controller.ts`: Added Swagger decorators for `update`, `remove`.
-- `src/modules/categories/mobile-categories.controller.ts`: Added Swagger decorators for `list`.
-- `src/modules/documents/admin-stats.controller.ts`: Added `@ApiOkResponse`.
-- `src/modules/documents/documents.controller.ts`: Added missing `@ApiOperation` and response decorators.
-- `src/modules/health/health.controller.ts`: Added Swagger decorators.
-- `src/modules/notifications/notifications.controller.ts`: Added Swagger decorators.
-
-### Untracked Files:
-- `README.md`: Complete root project README.
-- `docs/HANDOFF.md`: This file.
+### Known issue
+- `test/admin-users.e2e-spec.ts` failed once in 5 full `pnpm test:e2e` runs and passed in 3 isolated runs.
+  The failure was not reproduced, so its message wasn't captured. Investigate if it recurs.
 
 ---
 
@@ -98,10 +84,10 @@ Before taking any action, run the verification scripts from `D:\EDMS\edl-legal-b
 pnpm lint
 pnpm build
 
-# 2. Unit test suite (29 suites, 274 tests - takes ~5s)
+# 2. Unit test suite (29 suites, 275 tests - takes ~5s)
 pnpm test
 
-# 3. End-to-end integration test suite (13 suites, 208+ tests - takes ~50s)
+# 3. End-to-end integration test suite (13 suites, 210 tests - takes ~50s)
 pnpm test:e2e
 ```
 
@@ -111,40 +97,9 @@ All commands must complete with exit code 0.
 
 ## 5. Next Steps for the Incoming Agent
 
-### Immediate Action 1: Commit Tasks 14 and 15
-1. Commit Task 14:
-   ```powershell
-   git commit -m "feat(mobile): add mobile documents search, byte-range streaming, download, and bookmarks
-
-   - GET /api/v1/mobile/documents with keyword pg_trgm search, category/year filters, and bookmark flags
-   - GET /api/v1/mobile/documents/:id with atomic viewCount increment and VIEW audit
-   - GET /api/v1/mobile/documents/:id/stream with 206 Partial Content range streaming and STREAM audit
-   - GET /api/v1/mobile/documents/:id/download with attachment header, downloadCount increment, and DOWNLOAD audit
-   - GET /api/v1/mobile/bookmarks listing only currently visible documents
-   - POST /api/v1/mobile/bookmarks/:documentId and DELETE (idempotent)
-   - Enforce MOBILE_VISIBLE_DOCUMENT_WHERE (PUBLISHED, not deleted, PUBLIC/INTERNAL) on all mobile routes
-   - Add unit tests (13) and e2e integration tests (9)
-
-   Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
-   ```
-2. Stage and commit Task 15:
-   ```powershell
-   git add README.md docs/HANDOFF.md src/modules/
-   git commit -m "docs: polish swagger openapi annotations across controllers and add readme
-
-   - Add @ApiOperation, @ApiOkResponse, @ApiCreatedResponse, @ApiNotFoundResponse across all domain controllers
-   - Document both 'admin' and 'employee' bearer security schemes
-   - Add root README.md covering architecture, dual auth model, setup, scripts, dev tokens, and Swagger UI
-
-   Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
-   ```
-
-### Immediate Action 2: Whole-Branch Review
-Review all changes across `19d1e20..HEAD`:
-1. **Token Isolation:** Ensure `AdminJwtGuard` and `EmployeeJwtGuard` are strictly segregated. Employee tokens cannot access `/api/v1/admin/*` or `/api/v1/documents/*` (admin CRUD); admin tokens cannot access `/api/v1/mobile/*`.
-2. **Confidentiality:** Confirm that `MOBILE_VISIBLE_DOCUMENT_WHERE` is applied on every single query in `mobile-documents.service.ts` and `bookmarks.service.ts`. CONFIDENTIAL and SECRET documents must never be returned to mobile clients.
-3. **FCM Safety:** Verify that `notifications.service.ts` rejects any attempt to push non-published, confidential, or secret documents.
-4. **Git Hygiene:** Verify that `.env`, `.env.test`, and `credentials/*.json` are not tracked by git (`git status --ignored`).
+### Immediate Actions
+1. Decide integration: open a PR from `feat/backend-phase-1-3` to `main`, or merge locally.
+2. Start Phase 4 (below). It is a separate Next.js project, so agree on the location and design first.
 
 ### Next Project Phases (Roadmap)
 1. **Phase 4 — HR Web Admin Portal (Frontend):**
