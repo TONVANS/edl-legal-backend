@@ -7,9 +7,11 @@ import { AdminUsersModule } from './modules/admin-users/admin-users.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { CategoriesModule } from './modules/categories/categories.module';
+import { BookmarksModule } from './modules/bookmarks/bookmarks.module';
 import { DocumentsModule } from './modules/documents/documents.module';
 import { EmployeesModule } from './modules/employees/employees.module';
 import { HealthModule } from './modules/health/health.module';
+import { MobileModule } from './modules/mobile/mobile.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
 import { StorageModule } from './modules/storage/storage.module';
@@ -32,6 +34,8 @@ import { StorageModule } from './modules/storage/storage.module';
     DocumentsModule,
     NotificationsModule,
     EmployeesModule,
+    MobileModule,
+    BookmarksModule,
     HealthModule,
   ],
 })
