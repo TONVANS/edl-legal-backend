@@ -7,9 +7,9 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Message } from 'firebase-admin/messaging';
+import { MOBILE_VISIBLE_CONFIDENTIALITY_LEVELS } from '../../common/utils/mobile-visibility';
 import type { RequestMeta } from '../../common/utils/request-meta';
 import {
-  ConfidentialityLevel,
   DocumentStatus,
   NotificationSentStatus,
   Prisma,
@@ -182,8 +182,7 @@ export class NotificationsService {
       throw new ConflictException('Only published documents can be broadcast');
     }
     if (
-      doc.confidentialityLevel === ConfidentialityLevel.CONFIDENTIAL ||
-      doc.confidentialityLevel === ConfidentialityLevel.SECRET
+      !MOBILE_VISIBLE_CONFIDENTIALITY_LEVELS.includes(doc.confidentialityLevel)
     ) {
       throw new BadRequestException(
         'Confidential or Secret documents cannot be broadcast to all employees',

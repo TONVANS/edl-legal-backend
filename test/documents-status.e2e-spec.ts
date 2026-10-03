@@ -5,7 +5,11 @@ import * as argon2 from 'argon2';
 import * as fs from 'fs';
 import * as path from 'path';
 import request from 'supertest';
-import { AdminRole, DocumentStatus } from '../src/generated/prisma/client';
+import {
+  AdminRole,
+  ConfidentialityLevel,
+  DocumentStatus,
+} from '../src/generated/prisma/client';
 import { AuditService } from '../src/modules/audit/audit.service';
 import { DocumentPublishHook } from '../src/modules/documents/document-events';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
@@ -203,6 +207,7 @@ describe('Documents Status Transitions (e2e)', () => {
           title: doc.title,
           publishedYear: doc.publishedYear,
           categoryName: catAName,
+          confidentialityLevel: ConfidentialityLevel.INTERNAL,
         },
         officerId,
       );

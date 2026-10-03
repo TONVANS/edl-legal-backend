@@ -82,7 +82,7 @@ describe('Notifications (e2e - TOR §2.4, §6.1-6.3)', () => {
     );
 
   async function createDoc(
-    confidentialityLevel = ConfidentialityLevel.INTERNAL,
+    confidentialityLevel: ConfidentialityLevel = ConfidentialityLevel.INTERNAL,
   ) {
     const n = ++docCounter;
     let req = http()
@@ -164,6 +164,24 @@ describe('Notifications (e2e - TOR §2.4, §6.1-6.3)', () => {
       expect(logs[0].isManual).toBe(false);
       expect(logs[0].sentById).toBe(officerId);
     });
+
+    it.each([ConfidentialityLevel.CONFIDENTIAL, ConfidentialityLevel.SECRET])(
+      'publishes a %s document without broadcasting it to employees',
+      async (level) => {
+        const doc = await createDoc(level);
+
+        await http()
+          .post(`${DOCUMENTS}/${doc.id}/publish`)
+          .set(auth(officerToken))
+          .expect(200);
+
+        expect(mockMessaging.send).not.toHaveBeenCalled();
+        const logs = await prisma.notificationLog.findMany({
+          where: { documentId: doc.id },
+        });
+        expect(logs).toHaveLength(0);
+      },
+    );
 
     it('creates a FAILED log when FCM throws, and publish still returns 200', async () => {
       mockMessaging.send.mockRejectedValueOnce(

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { ConfidentialityLevel } from '../../generated/prisma/client';
 
 export interface PublishedDocumentInfo {
   id: string;
@@ -6,6 +7,7 @@ export interface PublishedDocumentInfo {
   title: string;
   publishedYear: number;
   categoryName: string;
+  confidentialityLevel: ConfidentialityLevel;
 }
 
 /**

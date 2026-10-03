@@ -386,6 +386,7 @@ export class DocumentsService {
           title: published.title,
           publishedYear: published.publishedYear,
           categoryName: published.category.name,
+          confidentialityLevel: published.confidentialityLevel,
         },
         actorId,
       );
