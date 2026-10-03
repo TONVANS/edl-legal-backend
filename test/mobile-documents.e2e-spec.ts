@@ -259,6 +259,20 @@ describe('Mobile documents and bookmarks (e2e - TOR §2.3, §6.5)', () => {
 
       const items = (listRes.body as { data: { id: string }[] }).data;
       expect(items).toHaveLength(0);
+
+      // A keyword matching the hidden documents' titles must not bypass visibility
+      const searchRes = await http()
+        .get(MOBILE_DOCUMENTS)
+        .query({ keyword: 'Mobile Regulation' })
+        .set(auth(empToken))
+        .expect(200);
+
+      const searchBody = searchRes.body as {
+        data: { id: string }[];
+        meta: { total: number };
+      };
+      expect(searchBody.data).toHaveLength(0);
+      expect(searchBody.meta.total).toBe(0);
     });
   });
 

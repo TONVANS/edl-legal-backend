@@ -66,21 +66,28 @@ export class MobileDocumentsService {
     const { keyword, categoryId, publishedYear, page = 1, limit = 20 } = query;
     const skip = (page - 1) * limit;
 
-    const where: Prisma.DocumentWhereInput = {
-      ...MOBILE_VISIBLE_DOCUMENT_WHERE,
-      ...(categoryId !== undefined && { categoryId }),
-      ...(publishedYear !== undefined && { publishedYear }),
-    };
+    // Visibility stays its own AND clause so no filter key can ever overwrite it.
+    const clauses: Prisma.DocumentWhereInput[] = [
+      MOBILE_VISIBLE_DOCUMENT_WHERE,
+      {
+        ...(categoryId !== undefined && { categoryId }),
+        ...(publishedYear !== undefined && { publishedYear }),
+      },
+    ];
 
     const trimmedKw = keyword?.trim();
     if (trimmedKw) {
       const escaped = escapeLike(trimmedKw);
-      where.OR = [
-        { title: { contains: escaped, mode: 'insensitive' } },
-        { documentNumber: { contains: escaped, mode: 'insensitive' } },
-        { summary: { contains: escaped, mode: 'insensitive' } },
-      ];
+      clauses.push({
+        OR: [
+          { title: { contains: escaped, mode: 'insensitive' } },
+          { documentNumber: { contains: escaped, mode: 'insensitive' } },
+          { summary: { contains: escaped, mode: 'insensitive' } },
+        ],
+      });
     }
+
+    const where: Prisma.DocumentWhereInput = { AND: clauses };
 
     const [total, documents] = await Promise.all([
       this.prisma.document.count({ where }),

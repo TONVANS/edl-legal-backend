@@ -1,5 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import type { Response } from 'express';
+import { MOBILE_VISIBLE_DOCUMENT_WHERE } from '../../common/utils/mobile-visibility';
 import * as streamResponse from '../../common/utils/stream-response';
 import {
   ConfidentialityLevel,
@@ -82,15 +83,20 @@ describe('MobileDocumentsService', () => {
       const [countArg] = count.mock.calls[0] as [
         {
           where: {
-            status: DocumentStatus;
-            deletedAt: null;
-            confidentialityLevel: { in: ConfidentialityLevel[] };
+            AND: [
+              {
+                status: DocumentStatus;
+                deletedAt: null;
+                confidentialityLevel: { in: ConfidentialityLevel[] };
+              },
+            ];
           };
         },
       ];
-      expect(countArg.where.status).toBe(DocumentStatus.PUBLISHED);
-      expect(countArg.where.deletedAt).toBeNull();
-      expect(countArg.where.confidentialityLevel.in).toContain(
+      const [visibility] = countArg.where.AND;
+      expect(visibility.status).toBe(DocumentStatus.PUBLISHED);
+      expect(visibility.deletedAt).toBeNull();
+      expect(visibility.confidentialityLevel.in).toContain(
         ConfidentialityLevel.PUBLIC,
       );
 
@@ -107,7 +113,13 @@ describe('MobileDocumentsService', () => {
 
     it('escapes search keywords and filters across title, documentNumber, summary', async () => {
       await service.searchPublishedDocuments(
-        { keyword: '100%_test', categoryId: 2, publishedYear: 2026 },
+        {
+          keyword: '100%_test',
+          categoryId: 2,
+          publishedYear: 2026,
+          page: 1,
+          limit: 20,
+        },
         'emp-uuid-1',
       );
 
@@ -115,15 +127,35 @@ describe('MobileDocumentsService', () => {
       const [findManyArg] = findMany.mock.calls[0] as [
         {
           where: {
-            categoryId: number;
-            publishedYear: number;
-            OR: { title: { contains: string } }[];
+            AND: [
+              unknown,
+              { categoryId: number; publishedYear: number },
+              { OR: { title: { contains: string } }[] },
+            ];
           };
         },
       ];
-      expect(findManyArg.where.categoryId).toBe(2);
-      expect(findManyArg.where.publishedYear).toBe(2026);
-      expect(findManyArg.where.OR[0].title.contains).toBe('100\\%\\_test');
+      const [, filters, search] = findManyArg.where.AND;
+      expect(filters.categoryId).toBe(2);
+      expect(filters.publishedYear).toBe(2026);
+      expect(search.OR[0].title.contains).toBe('100\\%\\_test');
+    });
+
+    it('keeps the visibility fragment intact as its own AND clause when searching by keyword', async () => {
+      await service.searchPublishedDocuments(
+        { keyword: 'Safety', page: 1, limit: 20 },
+        'emp-uuid-1',
+      );
+
+      const [countArg] = count.mock.calls[0] as [{ where: { AND: unknown[] } }];
+      const [findManyArg] = findMany.mock.calls[0] as [
+        { where: { AND: unknown[] } },
+      ];
+      for (const where of [countArg.where, findManyArg.where]) {
+        // Passed by reference, never merged, so no keyword key can overwrite it
+        expect(where.AND).toContain(MOBILE_VISIBLE_DOCUMENT_WHERE);
+        expect(Object.keys(where)).toEqual(['AND']);
+      }
     });
   });
 
