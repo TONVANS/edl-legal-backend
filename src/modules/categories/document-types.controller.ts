@@ -8,7 +8,13 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
 import type { Request } from 'express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -28,6 +34,9 @@ export class DocumentTypesController {
   constructor(private readonly categories: CategoriesService) {}
 
   @Patch(':id')
+  @ApiOperation({ summary: 'Update a document sub-type' })
+  @ApiOkResponse({ description: 'Document type updated successfully' })
+  @ApiNotFoundResponse({ description: 'Document type not found' })
   update(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateDocumentTypeDto,
@@ -38,6 +47,9 @@ export class DocumentTypesController {
   }
 
   @Delete(':id')
+  @ApiOperation({ summary: 'Delete a document sub-type' })
+  @ApiOkResponse({ description: 'Document type deleted successfully' })
+  @ApiNotFoundResponse({ description: 'Document type not found' })
   async remove(
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser('id') actorId: string,

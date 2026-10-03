@@ -22,6 +22,7 @@ import {
   ApiBody,
   ApiConflictResponse,
   ApiConsumes,
+  ApiCreatedResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -65,6 +66,7 @@ export class DocumentsController {
   @ApiConsumes('multipart/form-data')
   @ApiBody({ type: CreateDocumentFormDto })
   @ApiOperation({ summary: 'Upload a PDF and create a DRAFT document' })
+  @ApiCreatedResponse({ description: 'Draft document created successfully' })
   create(
     @Body() dto: CreateDocumentDto,
     @UploadedFile() file: Express.Multer.File | undefined,
@@ -76,6 +78,7 @@ export class DocumentsController {
 
   @Get()
   @ApiOperation({ summary: 'List and search non-deleted documents' })
+  @ApiOkResponse({ description: 'Paginated list of documents' })
   list(
     @Query() query: QueryDocumentDto,
   ): Promise<PaginatedResponse<DocumentListItem>> {
@@ -83,6 +86,9 @@ export class DocumentsController {
   }
 
   @Get(':id')
+  @ApiOperation({ summary: 'Get document details by UUID' })
+  @ApiOkResponse({ description: 'Document details' })
+  @ApiNotFoundResponse({ description: 'Document not found' })
   findOne(@Param('id', ParseUUIDPipe) id: string): Promise<DocumentDetail> {
     return this.documents.findOne(id);
   }
@@ -96,6 +102,8 @@ export class DocumentsController {
     description:
       'Status is not changeable here. To clear expiryDate, summary or typeId send an empty string (multipart) or null (JSON body).',
   })
+  @ApiOkResponse({ description: 'Document updated successfully' })
+  @ApiNotFoundResponse({ description: 'Document not found' })
   update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateDocumentDto,
@@ -108,6 +116,8 @@ export class DocumentsController {
 
   @Delete(':id')
   @ApiOperation({ summary: 'Soft-delete a document (the file is retained)' })
+  @ApiOkResponse({ description: 'Document soft-deleted successfully' })
+  @ApiNotFoundResponse({ description: 'Document not found' })
   async remove(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser('id') actorId: string,
@@ -153,6 +163,11 @@ export class DocumentsController {
   @ApiOperation({
     summary: 'Inline PDF preview (supports Range) for any non-deleted document',
   })
+  @ApiOkResponse({
+    description:
+      'PDF stream (returns 200 OK or 206 Partial Content for byte-range requests)',
+  })
+  @ApiNotFoundResponse({ description: 'Document or PDF file not found' })
   async stream(
     @Param('id', ParseUUIDPipe) id: string,
     @Headers('range') range: string | undefined,

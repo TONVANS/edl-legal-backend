@@ -4,7 +4,7 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { PrismaService } from '../prisma/prisma.service';
 
 @ApiTags('health')
@@ -15,6 +15,10 @@ export class HealthController {
   constructor(private readonly prisma: PrismaService) {}
 
   @Get()
+  @ApiOperation({
+    summary: 'Health check verifying service and database status',
+  })
+  @ApiOkResponse({ description: 'System healthy and database responsive' })
   async check(): Promise<{ status: string; db: string }> {
     try {
       await this.prisma.$queryRaw`SELECT 1`;

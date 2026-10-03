@@ -10,7 +10,14 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiCreatedResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
 import type { Request } from 'express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -41,16 +48,23 @@ export class CategoriesController {
   constructor(private readonly categories: CategoriesService) {}
 
   @Get()
+  @ApiOperation({ summary: 'List document categories with document counts' })
+  @ApiOkResponse({ description: 'List of categories' })
   list(@Query() query: ListCategoriesQueryDto): Promise<CategoryListItem[]> {
     return this.categories.list(query);
   }
 
   @Get(':id')
+  @ApiOperation({ summary: 'Get category detail including sub-document-types' })
+  @ApiOkResponse({ description: 'Category details with sub-types' })
+  @ApiNotFoundResponse({ description: 'Category not found' })
   findOne(@Param('id', ParseIntPipe) id: number): Promise<CategoryWithTypes> {
     return this.categories.findOne(id);
   }
 
   @Post()
+  @ApiOperation({ summary: 'Create a new document category' })
+  @ApiCreatedResponse({ description: 'Category created successfully' })
   create(
     @Body() dto: CreateCategoryDto,
     @CurrentUser('id') actorId: string,
@@ -60,6 +74,9 @@ export class CategoriesController {
   }
 
   @Patch(':id')
+  @ApiOperation({ summary: 'Update a document category' })
+  @ApiOkResponse({ description: 'Category updated successfully' })
+  @ApiNotFoundResponse({ description: 'Category not found' })
   update(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateCategoryDto,
@@ -70,6 +87,11 @@ export class CategoriesController {
   }
 
   @Post(':id/types')
+  @ApiOperation({
+    summary: 'Create a new document sub-type under this category',
+  })
+  @ApiCreatedResponse({ description: 'Document type created successfully' })
+  @ApiNotFoundResponse({ description: 'Parent category not found' })
   createType(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: CreateDocumentTypeDto,

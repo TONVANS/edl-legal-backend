@@ -7,7 +7,15 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBadRequestResponse,
+  ApiBearerAuth,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+  ApiUnauthorizedResponse,
+} from '@nestjs/swagger';
 import type { Request } from 'express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -31,6 +39,12 @@ export class NotificationsController {
   @ApiOperation({
     summary: 'List notification history with cursor pagination',
   })
+  @ApiOkResponse({
+    description: 'Cursor-paginated list of FCM notifications',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Missing or invalid admin JWT',
+  })
   list(@Query() query: QueryNotificationDto) {
     return this.notifications.list(query);
   }
@@ -38,6 +52,15 @@ export class NotificationsController {
   @Post('send')
   @ApiOperation({
     summary: 'Manually re-broadcast a published legal notice to all employees',
+  })
+  @ApiOkResponse({
+    description: 'Notification dispatched and logged successfully',
+  })
+  @ApiNotFoundResponse({
+    description: 'Document not found or not published',
+  })
+  @ApiBadRequestResponse({
+    description: 'Document is confidential or secret (push is forbidden)',
   })
   send(
     @Body() dto: SendNotificationDto,

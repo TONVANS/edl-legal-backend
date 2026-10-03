@@ -11,7 +11,13 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+  ApiUnauthorizedResponse,
+} from '@nestjs/swagger';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import type { CookieOptions, Request, Response } from 'express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -51,6 +57,13 @@ export class AuthController {
   @HttpCode(200)
   @UseGuards(ThrottlerGuard)
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Admin login with username and password' })
+  @ApiOkResponse({
+    description: 'Authentication successful, tokens returned and cookies set',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Invalid credentials or inactive account',
+  })
   async login(
     @Body() dto: LoginDto,
     @Req() req: Request,
@@ -68,6 +81,13 @@ export class AuthController {
   @HttpCode(200)
   @UseGuards(ThrottlerGuard)
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @ApiOperation({
+    summary: 'Refresh access token using refresh token cookie or body',
+  })
+  @ApiOkResponse({ description: 'New access token issued' })
+  @ApiUnauthorizedResponse({
+    description: 'Refresh token invalid, expired, or revoked',
+  })
   async refresh(
     @Body() dto: RefreshTokenDto,
     @Req() req: Request,
@@ -85,6 +105,10 @@ export class AuthController {
   @HttpCode(200)
   @ApiBearerAuth('admin')
   @UseGuards(AdminJwtGuard)
+  @ApiOperation({ summary: 'Logout and revoke refresh token' })
+  @ApiOkResponse({
+    description: 'Logged out successfully, auth cookies cleared',
+  })
   async logout(
     @CurrentUser('id') adminId: string,
     @Body() dto: RefreshTokenDto,
@@ -104,6 +128,8 @@ export class AuthController {
   @Get('me')
   @ApiBearerAuth('admin')
   @UseGuards(AdminJwtGuard)
+  @ApiOperation({ summary: 'Get current authenticated admin user profile' })
+  @ApiOkResponse({ description: 'Admin user profile details' })
   me(@CurrentUser('id') adminId: string): Promise<AdminProfile> {
     return this.auth.getProfile(adminId);
   }
@@ -113,6 +139,10 @@ export class AuthController {
   @ApiBearerAuth('admin')
   @UseGuards(AdminJwtGuard, ThrottlerGuard)
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ApiOperation({
+    summary: 'Change current admin password (revokes other active sessions)',
+  })
+  @ApiOkResponse({ description: 'Password changed successfully' })
   async changePassword(
     @CurrentUser('id') adminId: string,
     @Body() dto: ChangePasswordDto,

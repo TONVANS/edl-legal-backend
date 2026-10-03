@@ -11,7 +11,13 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiCreatedResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
 import type { Request } from 'express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -36,6 +42,8 @@ export class AdminUsersController {
   constructor(private readonly users: AdminUsersService) {}
 
   @Get()
+  @ApiOperation({ summary: 'List admin users with pagination and search' })
+  @ApiOkResponse({ description: 'Paginated list of admin users' })
   list(
     @Query() query: ListAdminUsersQueryDto,
   ): Promise<PaginatedResponse<AdminUserView>> {
@@ -43,11 +51,15 @@ export class AdminUsersController {
   }
 
   @Get(':id')
+  @ApiOperation({ summary: 'Get admin user profile by UUID' })
+  @ApiOkResponse({ description: 'Admin user details' })
   findOne(@Param('id', ParseUUIDPipe) id: string): Promise<AdminUserView> {
     return this.users.findOne(id);
   }
 
   @Post()
+  @ApiOperation({ summary: 'Create a new admin user' })
+  @ApiCreatedResponse({ description: 'Admin user created successfully' })
   create(
     @Body() dto: CreateAdminUserDto,
     @CurrentUser('id') actorId: string,
@@ -57,6 +69,8 @@ export class AdminUsersController {
   }
 
   @Patch(':id')
+  @ApiOperation({ summary: 'Update admin user profile or role' })
+  @ApiOkResponse({ description: 'Admin user updated successfully' })
   update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateAdminUserDto,
@@ -68,6 +82,10 @@ export class AdminUsersController {
 
   @Post(':id/reset-password')
   @HttpCode(200)
+  @ApiOperation({ summary: 'Reset admin user password' })
+  @ApiOkResponse({
+    description: 'Password reset and sessions revoked successfully',
+  })
   async resetPassword(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ResetPasswordDto,

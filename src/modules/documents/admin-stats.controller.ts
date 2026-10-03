@@ -1,5 +1,10 @@
 import { Controller, Get, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { AdminJwtGuard } from '../../common/guards/admin-jwt.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -16,6 +21,9 @@ export class AdminStatsController {
 
   @Get()
   @ApiOperation({ summary: 'Dashboard statistics (non-deleted documents)' })
+  @ApiOkResponse({
+    description: 'Statistics summary of documents, views, and downloads',
+  })
   getStats(): Promise<AdminStats> {
     return this.stats.getStats();
   }
