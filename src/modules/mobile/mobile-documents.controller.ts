@@ -28,6 +28,7 @@ import {
   MobileDocumentDetail,
   MobileDocumentListItem,
   MobileDocumentsService,
+  MobileDocumentVersion,
 } from './mobile-documents.service';
 
 @ApiTags('mobile')
@@ -64,7 +65,7 @@ export class MobileDocumentsController {
     description: 'Document details',
   })
   @ApiNotFoundResponse({
-    description: 'Document not found, not published, archived, or confidential',
+    description: 'Document not found, not published, or internal',
   })
   getDetail(
     @Param('id', ParseUUIDPipe) id: string,
@@ -76,6 +77,24 @@ export class MobileDocumentsController {
       employeeId,
       getRequestMeta(req),
     );
+  }
+
+  @Get(':id/versions')
+  @ApiOperation({
+    summary:
+      'List the versions of this document an employee may open, newest first (not audited)',
+  })
+  @ApiOkResponse({
+    description:
+      'Versions in force (PUBLISHED / ມີຜົນບັງຄັບໃຊ້) or replaced (SUPERSEDED / ຖືກລົບລ້າງ)',
+  })
+  @ApiNotFoundResponse({
+    description: 'Document not found or not visible to employees',
+  })
+  listVersions(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<MobileDocumentVersion[]> {
+    return this.mobileDocuments.listVersions(id);
   }
 
   @Get(':id/stream')

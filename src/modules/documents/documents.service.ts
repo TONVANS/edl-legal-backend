@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import type { Response } from 'express';
 import { escapeLike } from '../../common/utils/like-escape';
 import {
@@ -26,15 +27,11 @@ import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { CreateDocumentDto } from './dto/create-document.dto';
+import { CreateRevisionDto } from './dto/create-revision.dto';
 import { QueryDocumentDto } from './dto/query-document.dto';
 import { UpdateDocumentDto } from './dto/update-document.dto';
 import { DocumentPublishHook } from './document-events';
-import {
-  ARCHIVABLE_STATUSES,
-  assertArchivable,
-  assertPublishable,
-  PUBLISHABLE_STATUSES,
-} from './document-status';
+import { assertPublishable, PUBLISHABLE_STATUSES } from './document-status';
 
 /** `storageKey` is internal and never leaves the API. */
 const LIST_ARGS = {
@@ -70,10 +67,32 @@ function toDetail({ _count, ...document }: DocumentDetailRow): DocumentDetail {
   };
 }
 
+/** One row of a version history: enough to list and open each version. */
+const VERSION_SELECT = {
+  id: true,
+  documentNumber: true,
+  title: true,
+  versionNo: true,
+  status: true,
+  confidentialityLevel: true,
+  effectiveDate: true,
+  expiryDate: true,
+  publishedYear: true,
+  changeSummary: true,
+  fileName: true,
+  fileSize: true,
+  createdAt: true,
+} satisfies Prisma.DocumentSelect;
+
+export type DocumentVersionItem = Prisma.DocumentGetPayload<{
+  select: typeof VERSION_SELECT;
+}>;
+
 type UpdatableField =
   | 'documentNumber'
   | 'title'
   | 'summary'
+  | 'changeSummary'
   | 'effectiveDate'
   | 'expiryDate'
   | 'categoryId'
@@ -84,6 +103,7 @@ interface DocumentState {
   documentNumber: string;
   title: string;
   summary: string | null;
+  changeSummary: string | null;
   effectiveDate: Date;
   expiryDate: Date | null;
   categoryId: number;
@@ -91,6 +111,9 @@ interface DocumentState {
   confidentialityLevel: ConfidentialityLevel;
   publishedYear: number;
 }
+
+/** Thrown inside the publish transaction when the conditional update lost a race. */
+class PublishRaceLost extends Error {}
 
 function sameValue(a: unknown, b: unknown): boolean {
   if (a instanceof Date && b instanceof Date)
@@ -126,10 +149,15 @@ export class DocumentsService {
     const fileSize = upload.buffer.length;
 
     const storageKey = await this.storage.putPdf(upload.buffer, publishedYear);
+    // A new document starts its own series: version 1, seriesId = its own id.
+    const id = randomUUID();
     let created: DocumentDetailRow;
     try {
       created = await this.prisma.document.create({
         data: {
+          id,
+          seriesId: id,
+          versionNo: 1,
           documentNumber: dto.documentNumber,
           title: dto.title,
           summary: dto.summary ?? null,
@@ -167,6 +195,141 @@ export class DocumentsService {
       ...meta,
     });
     return toDetail(created);
+  }
+
+  /**
+   * Create the next version of a regulation as a DRAFT. Only the version in
+   * force (PUBLISHED) can be revised, and a series holds at most one pending
+   * draft revision. Unspecified metadata is copied from the source, except
+   * expiryDate (a new version starts without one). The source stays in force
+   * until the revision is published.
+   */
+  async createRevision(
+    sourceId: string,
+    dto: CreateRevisionDto,
+    file: Express.Multer.File | undefined,
+    actorId: string,
+    meta: RequestMeta,
+  ): Promise<DocumentDetail> {
+    const source = await this.prisma.document.findFirst({
+      where: { id: sourceId, deletedAt: null },
+    });
+    if (!source) {
+      throw new NotFoundException('Document not found');
+    }
+    if (source.status !== DocumentStatus.PUBLISHED) {
+      throw new ConflictException(
+        'Only the version in force (PUBLISHED) can be revised',
+      );
+    }
+    const pending = await this.prisma.document.findFirst({
+      where: {
+        seriesId: source.seriesId,
+        status: DocumentStatus.DRAFT,
+        deletedAt: null,
+      },
+      select: { documentNumber: true },
+    });
+    if (pending) {
+      throw new ConflictException(
+        `A draft revision (${pending.documentNumber}) already exists for this document`,
+      );
+    }
+
+    assertValidPdf(file);
+    const upload = file as Express.Multer.File;
+
+    const categoryId = dto.categoryId ?? source.categoryId;
+    // A new category invalidates the copied type unless one is given.
+    const typeId =
+      dto.typeId !== undefined
+        ? dto.typeId
+        : dto.categoryId !== undefined
+          ? null
+          : source.typeId;
+    await this.assertCategoryAndType(categoryId, typeId);
+    const expiryDate = dto.expiryDate ?? null;
+    this.assertDateOrder(dto.effectiveDate, expiryDate);
+
+    // Deleted versions keep their number, so the next one never reuses it.
+    const { _max } = await this.prisma.document.aggregate({
+      where: { seriesId: source.seriesId },
+      _max: { versionNo: true },
+    });
+    const versionNo = (_max.versionNo ?? source.versionNo) + 1;
+
+    const publishedYear = derivePublishedYear(dto.effectiveDate);
+    const fileName = sanitizeFileName(upload.originalname);
+    const fileSize = upload.buffer.length;
+    const storageKey = await this.storage.putPdf(upload.buffer, publishedYear);
+
+    let created: DocumentDetailRow;
+    try {
+      created = await this.prisma.document.create({
+        data: {
+          seriesId: source.seriesId,
+          versionNo,
+          changeSummary: dto.changeSummary ?? null,
+          documentNumber: dto.documentNumber,
+          title: dto.title ?? source.title,
+          summary: dto.summary ?? source.summary,
+          storageKey,
+          fileName,
+          fileSize,
+          mimeType: 'application/pdf',
+          publishedYear,
+          status: DocumentStatus.DRAFT,
+          confidentialityLevel:
+            dto.confidentialityLevel ?? source.confidentialityLevel,
+          effectiveDate: dto.effectiveDate,
+          expiryDate,
+          categoryId,
+          typeId,
+          createdById: actorId,
+        },
+        ...DETAIL_ARGS,
+      });
+    } catch (error) {
+      await this.discardObject(storageKey);
+      if (await this.isConcurrentRevision(error, dto.documentNumber)) {
+        throw new ConflictException(
+          'Another revision of this document was created at the same time',
+        );
+      }
+      throw this.mapUniqueViolation(error, dto.documentNumber);
+    }
+
+    await this.audit.logAndWait({
+      action: AuditAction.CREATE,
+      adminId: actorId,
+      documentId: created.id,
+      details: {
+        documentNumber: created.documentNumber,
+        title: created.title,
+        fileName,
+        fileSize,
+        revisionOf: source.id,
+        versionNo,
+      },
+      ...meta,
+    });
+    return toDetail(created);
+  }
+
+  /** Every non-deleted version of the document's series, newest first. */
+  async listVersions(id: string): Promise<DocumentVersionItem[]> {
+    const document = await this.prisma.document.findFirst({
+      where: { id, deletedAt: null },
+      select: { seriesId: true },
+    });
+    if (!document) {
+      throw new NotFoundException('Document not found');
+    }
+    return this.prisma.document.findMany({
+      where: { seriesId: document.seriesId, deletedAt: null },
+      orderBy: { versionNo: 'desc' },
+      select: VERSION_SELECT,
+    });
   }
 
   async list(
@@ -234,6 +397,12 @@ export class DocumentsService {
       throw new NotFoundException('Document not found');
     }
 
+    if (file !== undefined && existing.status !== DocumentStatus.DRAFT) {
+      // A published PDF is the legal record of that version: keep it.
+      throw new ConflictException(
+        'The PDF of a published document cannot be replaced; create a revision instead',
+      );
+    }
     const { before, after } = this.diff(existing, dto);
     const resulting: DocumentState = { ...existing, ...after };
     if (file !== undefined) assertValidPdf(file);
@@ -279,7 +448,8 @@ export class DocumentsService {
       }
       throw this.mapUniqueViolation(error, dto.documentNumber);
     }
-    // The row is committed: the old object is garbage now (best effort).
+    // The row is committed and it was a never-published draft, so the old
+    // object is garbage now (best effort).
     if (newKey) await this.discardObject(existing.storageKey);
 
     await this.audit.logAndWait({
@@ -300,15 +470,19 @@ export class DocumentsService {
     return toDetail(updated);
   }
 
-  /** Soft delete; the stored object is kept for audit/legal retention. */
+  /**
+   * Soft delete the row (audit history, bookmarks and the documentNumber
+   * stay referenced) and delete the stored PDF from storage.
+   */
   async remove(id: string, actorId: string, meta: RequestMeta): Promise<void> {
     const existing = await this.prisma.document.findFirst({
       where: { id, deletedAt: null },
-      select: { documentNumber: true, title: true },
+      select: { documentNumber: true, title: true, storageKey: true },
     });
     if (!existing) {
       throw new NotFoundException('Document not found');
     }
+    const { storageKey, ...details } = existing;
     const { count } = await this.prisma.document.updateMany({
       where: { id, deletedAt: null },
       data: { deletedAt: new Date(), updatedById: actorId },
@@ -316,65 +490,159 @@ export class DocumentsService {
     if (count === 0) {
       throw new NotFoundException('Document not found'); // lost a race
     }
+    // The row is committed as deleted, so the object is unreachable (best effort).
+    await this.discardObject(storageKey);
     await this.audit.logAndWait({
       action: AuditAction.DELETE,
       adminId: actorId,
       documentId: id,
-      details: existing,
+      details,
       ...meta,
     });
   }
 
   /**
-   * Transition a document from DRAFT or ARCHIVED to PUBLISHED.
-   * Atomic conditional update; invokes publishHook without failing the publish.
+   * Transition a document from DRAFT or SUPERSEDED to PUBLISHED.
+   * Older PUBLISHED versions of the same series become SUPERSEDED in the same
+   * transaction; publishing is refused while a newer version is in force.
+   * A partial unique index (one PUBLISHED per series) keeps this race-free.
+   * Invokes publishHook without failing the publish.
    */
   async publish(
     id: string,
     actorId: string,
     meta: RequestMeta,
   ): Promise<DocumentDetail> {
+    const existing = await this.findForTransition(id);
+    assertPublishable(existing.status);
+    await this.assertNoNewerVersionInForce(existing);
+    return this.putInForce(
+      existing,
+      {
+        allowedFrom: PUBLISHABLE_STATUSES,
+        assertFrom: assertPublishable,
+        action: AuditAction.PUBLISH,
+      },
+      actorId,
+      meta,
+    );
+  }
+
+  private async findForTransition(id: string) {
     const existing = await this.prisma.document.findFirst({
       where: { id, deletedAt: null },
-      select: { id: true, status: true },
+      select: {
+        id: true,
+        status: true,
+        seriesId: true,
+        versionNo: true,
+      },
     });
     if (!existing) {
       throw new NotFoundException('Document not found');
     }
-    assertPublishable(existing.status);
+    return existing;
+  }
 
+  /**
+   * Make `existing` the version in force. Older PUBLISHED versions of the
+   * series become SUPERSEDED in the same transaction.
+   */
+  private async putInForce(
+    existing: {
+      id: string;
+      status: DocumentStatus;
+      seriesId: string;
+      versionNo: number;
+    },
+    transition: {
+      allowedFrom: readonly DocumentStatus[];
+      assertFrom: (status: DocumentStatus) => void;
+      action: AuditAction;
+    },
+    actorId: string,
+    meta: RequestMeta,
+  ): Promise<DocumentDetail> {
+    const { id } = existing;
     const from = existing.status;
-    const { count } = await this.prisma.document.updateMany({
-      where: {
-        id,
-        deletedAt: null,
-        status: { in: [...PUBLISHABLE_STATUSES] },
-      },
-      data: {
-        status: DocumentStatus.PUBLISHED,
-        updatedById: actorId,
-      },
-    });
-
-    if (count === 0) {
-      const recheck = await this.prisma.document.findFirst({
-        where: { id, deletedAt: null },
-        select: { status: true },
+    let superseded: { id: string }[];
+    try {
+      superseded = await this.prisma.$transaction(async (tx) => {
+        const older = await tx.document.findMany({
+          where: {
+            seriesId: existing.seriesId,
+            versionNo: { lt: existing.versionNo },
+            status: DocumentStatus.PUBLISHED,
+            deletedAt: null,
+          },
+          select: { id: true },
+        });
+        if (older.length > 0) {
+          await tx.document.updateMany({
+            where: { id: { in: older.map((doc) => doc.id) } },
+            data: { status: DocumentStatus.SUPERSEDED, updatedById: actorId },
+          });
+        }
+        const { count } = await tx.document.updateMany({
+          where: {
+            id,
+            deletedAt: null,
+            status: { in: [...transition.allowedFrom] },
+          },
+          data: {
+            status: DocumentStatus.PUBLISHED,
+            updatedById: actorId,
+          },
+        });
+        if (count === 0) {
+          throw new PublishRaceLost();
+        }
+        return older;
       });
-      if (!recheck) {
-        throw new NotFoundException('Document not found');
+    } catch (error) {
+      if (error instanceof PublishRaceLost) {
+        const recheck = await this.prisma.document.findFirst({
+          where: { id, deletedAt: null },
+          select: { status: true },
+        });
+        if (!recheck) {
+          throw new NotFoundException('Document not found');
+        }
+        transition.assertFrom(recheck.status);
+        throw new ConflictException('Document could not be published');
       }
-      assertPublishable(recheck.status);
-      throw new ConflictException('Document could not be published');
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        // A newer version was published concurrently.
+        throw new ConflictException(
+          'A newer version of this document is already in force',
+        );
+      }
+      throw error;
     }
 
     await this.audit.logAndWait({
-      action: AuditAction.PUBLISH,
+      action: transition.action,
       adminId: actorId,
       documentId: id,
       details: { from, to: DocumentStatus.PUBLISHED },
       ...meta,
     });
+    for (const old of superseded) {
+      await this.audit.logAndWait({
+        action: AuditAction.SUPERSEDE,
+        adminId: actorId,
+        documentId: old.id,
+        details: {
+          from: DocumentStatus.PUBLISHED,
+          to: DocumentStatus.SUPERSEDED,
+          supersededBy: id,
+        },
+        ...meta,
+      });
+    }
 
     const published = await this.findOne(id);
 
@@ -387,6 +655,9 @@ export class DocumentsService {
           publishedYear: published.publishedYear,
           categoryName: published.category.name,
           confidentialityLevel: published.confidentialityLevel,
+          seriesId: published.seriesId,
+          versionNo: published.versionNo,
+          previousStatus: from,
         },
         actorId,
       );
@@ -399,62 +670,6 @@ export class DocumentsService {
     }
 
     return published;
-  }
-
-  /**
-   * Transition a document from PUBLISHED to ARCHIVED.
-   * Atomic conditional update; only PUBLISHED documents can be archived.
-   */
-  async archive(
-    id: string,
-    actorId: string,
-    meta: RequestMeta,
-  ): Promise<DocumentDetail> {
-    const existing = await this.prisma.document.findFirst({
-      where: { id, deletedAt: null },
-      select: { id: true, status: true },
-    });
-    if (!existing) {
-      throw new NotFoundException('Document not found');
-    }
-    assertArchivable(existing.status);
-
-    const { count } = await this.prisma.document.updateMany({
-      where: {
-        id,
-        deletedAt: null,
-        status: { in: [...ARCHIVABLE_STATUSES] },
-      },
-      data: {
-        status: DocumentStatus.ARCHIVED,
-        updatedById: actorId,
-      },
-    });
-
-    if (count === 0) {
-      const recheck = await this.prisma.document.findFirst({
-        where: { id, deletedAt: null },
-        select: { status: true },
-      });
-      if (!recheck) {
-        throw new NotFoundException('Document not found');
-      }
-      assertArchivable(recheck.status);
-      throw new ConflictException('Document could not be archived');
-    }
-
-    await this.audit.logAndWait({
-      action: AuditAction.ARCHIVE,
-      adminId: actorId,
-      documentId: id,
-      details: {
-        from: DocumentStatus.PUBLISHED,
-        to: DocumentStatus.ARCHIVED,
-      },
-      ...meta,
-    });
-
-    return this.findOne(id);
   }
 
   /** Admin inline preview: any non-deleted document, whatever its status. */
@@ -544,6 +759,7 @@ export class DocumentsService {
       'documentNumber',
       'title',
       'summary',
+      'changeSummary',
       'effectiveDate',
       'expiryDate',
       'categoryId',
@@ -579,6 +795,55 @@ export class DocumentsService {
         }`,
       );
     }
+  }
+
+  private findNewerVersionInForce(document: {
+    seriesId: string;
+    versionNo: number;
+  }) {
+    return this.prisma.document.findFirst({
+      where: {
+        seriesId: document.seriesId,
+        versionNo: { gt: document.versionNo },
+        status: DocumentStatus.PUBLISHED,
+        deletedAt: null,
+      },
+      select: { documentNumber: true },
+    });
+  }
+
+  /** Publishing an old version is refused while a newer one is in force. */
+  private async assertNoNewerVersionInForce(document: {
+    seriesId: string;
+    versionNo: number;
+  }): Promise<void> {
+    const newer = await this.findNewerVersionInForce(document);
+    if (newer) {
+      throw new ConflictException(
+        `A newer version of this document (${newer.documentNumber}) is in force`,
+      );
+    }
+  }
+
+  /**
+   * A unique violation on revision create that is not about the document
+   * number came from (seriesId, versionNo): a concurrent revision won.
+   */
+  private async isConcurrentRevision(
+    error: unknown,
+    documentNumber: string,
+  ): Promise<boolean> {
+    if (
+      !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+      error.code !== 'P2002'
+    ) {
+      return false;
+    }
+    const clash = await this.prisma.document.findUnique({
+      where: { documentNumber },
+      select: { id: true },
+    });
+    return clash === null;
   }
 
   private mapUniqueViolation(error: unknown, documentNumber?: string): unknown {

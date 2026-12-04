@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { MOBILE_VISIBLE_DOCUMENT_WHERE } from '../../common/utils/mobile-visibility';
 import { paginated, PaginatedResponse } from '../../common/utils/pagination';
-import { Prisma } from '../../generated/prisma/client';
+import { DocumentStatus, Prisma } from '../../generated/prisma/client';
 import {
   MobileCategoryRef,
   MobileTypeRef,
@@ -14,6 +14,9 @@ export interface BookmarkedDocumentItem {
   documentNumber: string;
   title: string;
   summary: string | null;
+  /** PUBLISHED = ມີຜົນບັງຄັບໃຊ້, SUPERSEDED = ຖືກລົບລ້າງ (kept, still openable) */
+  status: DocumentStatus;
+  versionNo: number;
   publishedYear: number;
   effectiveDate: Date;
   fileName: string;
@@ -31,8 +34,9 @@ export class BookmarksService {
 
   /**
    * List all documents bookmarked by the employee that are STILL VISIBLE
-   * (PUBLISHED, not deleted, PUBLIC/INTERNAL). If a document was archived
-   * or soft-deleted, it is automatically filtered out (TOR §2.3, §6.5.1).
+   * (PUBLISHED or SUPERSEDED, not deleted, PUBLIC only). If a document
+   * was changed to INTERNAL or soft-deleted, it is automatically
+   * filtered out; a superseded one stays, flagged by its status (TOR §2.3, §6.5.1).
    */
   async listBookmarks(
     employeeId: string,
@@ -60,6 +64,8 @@ export class BookmarksService {
               documentNumber: true,
               title: true,
               summary: true,
+              status: true,
+              versionNo: true,
               publishedYear: true,
               effectiveDate: true,
               fileName: true,

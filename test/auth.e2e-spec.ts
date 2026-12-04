@@ -34,6 +34,7 @@ const PASSWORD = 'Str0ng!Passw0rd';
 interface AuthData {
   accessToken: string;
   accessTokenExpiresIn: number;
+  sessionExpiresAt: string;
   refreshToken: string;
   user: Record<string, unknown>;
 }
@@ -142,7 +143,13 @@ describe('Auth (e2e)', () => {
       const body = res.body as { success: boolean; data: AuthData };
       expect(body.success).toBe(true);
       expect(typeof body.data.accessToken).toBe('string');
-      expect(body.data.accessTokenExpiresIn).toBe(900);
+      // Both capped by the 8h session; a few seconds may pass before signing.
+      expect(body.data.accessTokenExpiresIn).toBeGreaterThan(8 * 60 * 60 - 60);
+      expect(body.data.accessTokenExpiresIn).toBeLessThanOrEqual(8 * 60 * 60);
+      const sessionLeft =
+        new Date(body.data.sessionExpiresAt).getTime() - Date.now();
+      expect(sessionLeft).toBeGreaterThan((8 * 60 * 60 - 60) * 1000);
+      expect(sessionLeft).toBeLessThanOrEqual(8 * 60 * 60 * 1000);
       expect(typeof body.data.refreshToken).toBe('string');
       expect(body.data.user).toEqual({
         id: adminId,
@@ -163,11 +170,11 @@ describe('Auth (e2e)', () => {
         expect(cookie).toContain('SameSite=Strict');
       }
       expect(access).toContain('Path=/;');
-      expect(access).toContain('Max-Age=900');
+      expect(access).toContain(`Max-Age=${body.data.accessTokenExpiresIn}`);
       expect(refresh).toContain('Path=/api/v1/auth');
       const maxAge = Number(/Max-Age=(\d+)/.exec(refresh!)?.[1]);
-      expect(maxAge).toBeGreaterThan(7 * 24 * 60 * 60 - 60);
-      expect(maxAge).toBeLessThanOrEqual(7 * 24 * 60 * 60);
+      expect(maxAge).toBeGreaterThan(8 * 60 * 60 - 60);
+      expect(maxAge).toBeLessThanOrEqual(8 * 60 * 60);
 
       const stored = await prisma.refreshToken.findMany();
       expect(stored).toHaveLength(1);

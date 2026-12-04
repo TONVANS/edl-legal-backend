@@ -9,7 +9,9 @@ import { RefreshTokenService } from './refresh-token.service';
 const ADMIN_ID = '11111111-1111-4111-8111-111111111111';
 const FAMILY_ID = '22222222-2222-4222-8222-222222222222';
 const TOKEN_ID = '33333333-3333-4333-8333-333333333333';
-const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const SESSION_MS = 8 * HOUR_MS;
 const sha256 = (value: string) =>
   createHash('sha256').update(value).digest('hex');
 
@@ -66,7 +68,7 @@ describe('RefreshTokenService', () => {
       (callback: (tx: unknown) => Promise<unknown>) => callback(prisma),
     );
     const config = {
-      getOrThrow: jest.fn().mockReturnValue(7),
+      getOrThrow: jest.fn().mockReturnValue('8h'),
     } as unknown as ConfigService;
     service = new RefreshTokenService(
       prisma as unknown as PrismaService,
@@ -94,7 +96,7 @@ describe('RefreshTokenService', () => {
       expect(issued.familyId).toMatch(/^[0-9a-f-]{36}$/);
     });
 
-    it('expires after REFRESH_TOKEN_TTL_DAYS and records ip/user agent', async () => {
+    it('expires after ADMIN_SESSION_TTL and records ip/user agent', async () => {
       const before = Date.now();
       const issued = await service.issue(ADMIN_ID, {
         ipAddress: '10.0.0.1',
@@ -102,8 +104,8 @@ describe('RefreshTokenService', () => {
       });
 
       const ttl = issued.expiresAt.getTime() - before;
-      expect(ttl).toBeGreaterThanOrEqual(7 * DAY_MS);
-      expect(ttl).toBeLessThan(7 * DAY_MS + 5000);
+      expect(ttl).toBeGreaterThanOrEqual(SESSION_MS);
+      expect(ttl).toBeLessThan(SESSION_MS + 5000);
       expect(create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           adminId: ADMIN_ID,
@@ -167,6 +169,31 @@ describe('RefreshTokenService', () => {
       expect(result.token).not.toBe('presented');
       expect(result.admin.id).toBe(ADMIN_ID);
       expect(audit.log).not.toHaveBeenCalled();
+    });
+
+    it('keeps the family expiry: refreshing never extends the session', async () => {
+      const expiresAt = new Date(Date.now() + HOUR_MS);
+      findUnique.mockResolvedValue(storedToken({ expiresAt }));
+
+      const result = await service.rotate('presented', {});
+
+      expect(result.expiresAt).toEqual(expiresAt);
+      expect(create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ expiresAt }) as unknown,
+      });
+    });
+
+    it('caps a token issued under a longer TTL at ADMIN_SESSION_TTL from now', async () => {
+      findUnique.mockResolvedValue(
+        storedToken({ expiresAt: new Date(Date.now() + 7 * DAY_MS) }),
+      );
+      const before = Date.now();
+
+      const result = await service.rotate('presented', {});
+
+      const ttl = result.expiresAt.getTime() - before;
+      expect(ttl).toBeGreaterThanOrEqual(SESSION_MS);
+      expect(ttl).toBeLessThan(SESSION_MS + 5000);
     });
 
     it('rejects an unknown token with 401', async () => {

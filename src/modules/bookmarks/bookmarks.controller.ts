@@ -58,7 +58,7 @@ export class BookmarksController {
     description: 'Document bookmarked successfully',
   })
   @ApiNotFoundResponse({
-    description: 'Document not found, not published, archived, or confidential',
+    description: 'Document not found, not published, or internal',
   })
   add(
     @Param('documentId', ParseUUIDPipe) documentId: string,

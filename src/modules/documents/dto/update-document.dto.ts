@@ -63,6 +63,19 @@ export class UpdateDocumentDto {
   summary?: string | null;
 
   @ApiPropertyOptional({
+    maxLength: 10000,
+    nullable: true,
+    description: `What changed compared with the previous version. ${CLEAR_NOTE}`,
+  })
+  @ValidateIf(providedAndNotNull)
+  @Transform(({ value }: { value: unknown }) =>
+    emptyToNull({ value: trimString({ value }) }),
+  )
+  @IsString()
+  @MaxLength(10000)
+  changeSummary?: string | null;
+
+  @ApiPropertyOptional({
     type: String,
     description:
       'ISO date or date-time. Changing it recomputes publishedYear (Asia/Vientiane).',
@@ -115,7 +128,7 @@ export class UpdateDocumentFormDto extends UpdateDocumentDto {
     type: 'string',
     format: 'binary',
     description:
-      'Replacement PDF (max 50 MB). The previous object is removed after the update commits.',
+      'Replacement PDF (max 50 MB), DRAFT documents only: once a document has been published its PDF is kept as the legal record and a change needs a new revision (POST /documents/:id/revisions).',
   })
   file?: unknown;
 }

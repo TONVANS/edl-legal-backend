@@ -153,21 +153,26 @@ export class AuthService implements OnModuleInit {
     });
   }
 
+  /** The access token never outlives the session (= its refresh family). */
   private async buildSession(
     admin: AdminUser,
     refreshToken: string,
-    refreshTokenExpiresAt: Date,
+    sessionExpiresAt: Date,
   ): Promise<AuthSession> {
     const payload: AdminJwtPayload = {
       sub: admin.id,
       role: admin.role,
       typ: ADMIN_TOKEN_TYPE,
     };
+    const secondsLeft = Math.floor(
+      (sessionExpiresAt.getTime() - Date.now()) / 1000,
+    );
+    const expiresIn = Math.max(1, Math.min(this.accessTtlSeconds, secondsLeft));
     return {
-      accessToken: await this.jwt.signAsync(payload),
-      accessTokenExpiresIn: this.accessTtlSeconds,
+      accessToken: await this.jwt.signAsync(payload, { expiresIn }),
+      accessTokenExpiresIn: expiresIn,
       refreshToken,
-      refreshTokenExpiresAt,
+      sessionExpiresAt,
       user: this.toProfile(admin),
     };
   }

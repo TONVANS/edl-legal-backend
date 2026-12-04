@@ -22,16 +22,14 @@ enum AdminRole {
 /// ສະຖານະຂອງເອກະສານ
 enum DocumentStatus {
   DRAFT
-  PUBLISHED
-  ARCHIVED
+  PUBLISHED  // ມີຜົນບັງຄັບໃຊ້ (in force): at most one per series
+  SUPERSEDED // ຖືກລົບລ້າງ: replaced by a newer published version of the same series
 }
 
 /// ລະດັບຄວາມລັບຂອງເອກະສານ
 enum ConfidentialityLevel {
-  PUBLIC
-  INTERNAL
-  CONFIDENTIAL
-  SECRET
+  PUBLIC   // ສາທາລະນະ: Mobile App ແລະ User ທົ່ວໄປເຂົ້າເຖິງ ແລະ ຄົ້ນຫາໄດ້
+  INTERNAL // ພາຍໃນ: ສະເພາະ Admin ເທົ່ານັ້ນ
 }
 
 /// ປະເພດອຸປະກອນ ສຳລັບ Push Notification
@@ -167,6 +165,12 @@ model Document {
   viewCount            Int                  @default(0) @map("view_count")
   downloadCount        Int                  @default(0) @map("download_count")
 
+  // Versioning: every revision of a regulation shares one seriesId. The API
+  // sets it to the id of version 1; the default gives any other insert its own series.
+  seriesId      String  @default(uuid()) @map("series_id") @db.Uuid
+  versionNo     Int     @default(1) @map("version_no")
+  changeSummary String? @map("change_summary") @db.Text // optional: what changed vs the previous version
+
   // Dates
   effectiveDate DateTime  @map("effective_date") @db.Timestamptz // ວັນທີເລີ່ມມີຜົນສັກສິດ
   expiryDate    DateTime? @map("expiry_date") @db.Timestamptz
@@ -192,6 +196,7 @@ model Document {
   notifications NotificationLog[]
 
   // Indexes
+  @@unique([seriesId, versionNo]) // also serves lookups by seriesId
   @@index([documentNumber])
   @@index([publishedYear])
   @@index([status])
@@ -234,7 +239,7 @@ model DocumentLog {
   documentId String?    @map("document_id") @db.Uuid // NULL ສຳລັບ Admin action ທີ່ບໍ່ກ່ຽວກັບເອກະສານ (LOGIN, USER_*, CATEGORY_*)
   employeeId String?    @map("employee_id") @db.Uuid // ລະບຸ ID ຖ້າເປັນ Mobile Employee
   adminId    String?    @map("admin_id") @db.Uuid    // ລະບຸ ID ຖ້າເປັນ Admin/Officer
-  action     String     @db.VarChar(50) // Employee: VIEW, STREAM, DOWNLOAD | Admin: CREATE, UPDATE, PUBLISH, ARCHIVE, DELETE, LOGIN, LOGIN_FAILED, USER_CREATE, USER_UPDATE, CATEGORY_CREATE, CATEGORY_UPDATE, PUSH_MANUAL
+  action     String     @db.VarChar(50) // Employee: VIEW, STREAM, DOWNLOAD | Admin: CREATE, UPDATE, PUBLISH, SUPERSEDE, DELETE, LOGIN, LOGIN_FAILED, USER_CREATE, USER_UPDATE, CATEGORY_CREATE, CATEGORY_UPDATE, PUSH_MANUAL
   details    String?    @db.Text        // JSON metadata/changes (before/after diff)
   ipAddress  String?    @map("ip_address") @db.VarChar(45)
   userAgent  String?    @map("user_agent") @db.Text

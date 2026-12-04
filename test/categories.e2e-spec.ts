@@ -612,7 +612,7 @@ describe('Categories (e2e)', () => {
         ],
       });
 
-      // cat1: only the first two rows are mobile-visible.
+      // cat1: only the first row (PUBLISHED + PUBLIC) is mobile-visible.
       await insertDocument(cat1.id, {
         status: DocumentStatus.PUBLISHED,
         confidentialityLevel: ConfidentialityLevel.PUBLIC,
@@ -622,19 +622,11 @@ describe('Categories (e2e)', () => {
         confidentialityLevel: ConfidentialityLevel.INTERNAL,
       });
       await insertDocument(cat1.id, {
-        status: DocumentStatus.PUBLISHED,
-        confidentialityLevel: ConfidentialityLevel.CONFIDENTIAL,
-      });
-      await insertDocument(cat1.id, {
-        status: DocumentStatus.PUBLISHED,
-        confidentialityLevel: ConfidentialityLevel.SECRET,
-      });
-      await insertDocument(cat1.id, {
         status: DocumentStatus.DRAFT,
         confidentialityLevel: ConfidentialityLevel.PUBLIC,
       });
       await insertDocument(cat1.id, {
-        status: DocumentStatus.ARCHIVED,
+        status: DocumentStatus.SUPERSEDED,
         confidentialityLevel: ConfidentialityLevel.PUBLIC,
       });
       await insertDocument(cat1.id, {
@@ -643,8 +635,14 @@ describe('Categories (e2e)', () => {
         deletedAt: new Date(),
       });
       // cat2 has one visible document, cat3 (inactive) has one too.
-      await insertDocument(cat2.id, { status: DocumentStatus.PUBLISHED });
-      await insertDocument(cat3.id, { status: DocumentStatus.PUBLISHED });
+      await insertDocument(cat2.id, {
+        status: DocumentStatus.PUBLISHED,
+        confidentialityLevel: ConfidentialityLevel.PUBLIC,
+      });
+      await insertDocument(cat3.id, {
+        status: DocumentStatus.PUBLISHED,
+        confidentialityLevel: ConfidentialityLevel.PUBLIC,
+      });
 
       const res = await http()
         .get(MOBILE)
@@ -667,7 +665,7 @@ describe('Categories (e2e)', () => {
         code: cat1.code,
         name: cat1.name,
         description: cat1.description,
-        documentCount: 2,
+        documentCount: 1,
         types: [
           {
             id: expect.any(Number) as number,

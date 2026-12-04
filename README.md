@@ -41,7 +41,7 @@ src/
 │   ├── auth/                # Dual auth strategies (Admin HS256 & Employee federated)
 │   ├── bookmarks/           # Employee document bookmarks with visibility filtering
 │   ├── categories/          # Hierarchical document categories and types
-│   ├── documents/           # Document CRUD, PDF upload, publish/archive lifecycle, stats
+│   ├── documents/           # Document CRUD, PDF upload, publish/versioning lifecycle, stats
 │   ├── employees/           # Device synchronization & FCM topic subscription
 │   ├── health/              # Health check endpoint (/api/v1/health)
 │   ├── mobile/              # Employee mobile read, search, stream, and download
@@ -77,27 +77,26 @@ The backend operates two distinct, isolated authentication realms:
 
 ### Lifecycle States
 ```
-[ Upload PDF ] ──> DRAFT ──(Publish)──> PUBLISHED ──(Archive)──> ARCHIVED
-                     │                      │                       │
-                     └─────────(Soft Delete / Trash)────────────────┘
+[ Upload PDF ] ──> DRAFT ──(Publish)──> PUBLISHED ──(New Revision Published)──> SUPERSEDED
+                     │                      │                                      │
+                     └──────────────────────┴──────(Soft Delete / Trash)───────────┘
 ```
-1. **DRAFT:** Newly created documents with uploaded PDF files. Only visible in the Admin Portal.
-2. **PUBLISHED:** Active regulations. Pushed to employees via FCM (`all_employees` topic).
-3. **ARCHIVED:** Superseded or obsolete regulations. Inactive and automatically hidden from mobile feeds.
-4. **Soft Delete:** Retains database records and stored PDFs for legal auditability; marked with `deletedAt`. Reusing `documentNumber` returns HTTP 409 Conflict.
+1. **DRAFT:** Newly created documents (or draft revisions) with uploaded PDF files. Only visible in the Admin Portal.
+2. **PUBLISHED:** Active regulations (at most one per series). Pushed to employees via FCM (`all_employees` topic) when `PUBLIC`.
+3. **SUPERSEDED:** Replaced by a newer published version of the same series. Still visible for reference and version history.
+4. **Soft Delete:** Retains the database record (marked with `deletedAt`) for audit history; the stored PDF is deleted. Reusing `documentNumber` returns HTTP 409 Conflict.
 
 ### Confidentiality & Mobile Isolation
 Documents carry a confidentiality classification:
-- `PUBLIC`: Accessible to all employees and public viewers.
-- `INTERNAL`: EDL internal regulations.
-- `CONFIDENTIAL` / `SECRET`: Classified documents strictly restricted to authorized admin personnel.
+- `PUBLIC`: Accessible and searchable by mobile app users and general employees once published.
+- `INTERNAL`: Restricted strictly to authorized admin personnel (not visible on mobile and never broadcast).
 
 > **Security Guarantee:** All mobile endpoints (`/api/v1/mobile/*`) enforce `MOBILE_VISIBLE_DOCUMENT_WHERE`:
-> - `status = PUBLISHED`
+> - `status IN ('PUBLISHED', 'SUPERSEDED')` (with default listings narrowed to `PUBLISHED`)
 > - `isDeleted = false`
-> - `confidentiality IN ('PUBLIC', 'INTERNAL')`
+> - `confidentiality = 'PUBLIC'`
 >
-> Any request by an employee attempting to access a Draft, Archived, Deleted, Confidential, or Secret document immediately returns `404 Not Found` (never leaking document existence).
+> Any request by an employee attempting to access a Draft, Deleted, or Internal document immediately returns `404 Not Found` (never leaking document existence).
 
 ### Inline Streaming & Byte-Range Support
 - Documents support HTTP 206 Partial Content via `Range: bytes=start-end` headers.
@@ -165,8 +164,8 @@ The server will start at `http://localhost:4000` (or the configured `PORT`).
 | `CORS_ORIGINS` | Comma-separated list of allowed CORS origins | `http://localhost:3000` |
 | `DATABASE_URL` | PostgreSQL connection string | `postgresql://user:pass@localhost:5432/hr_legal_db?schema=public` |
 | `JWT_ADMIN_SECRET` | HS256 secret for Admin portal (min 32 characters) | *Required* |
-| `JWT_ADMIN_ACCESS_TTL` | Access token lifespan for admin | `15m` |
-| `REFRESH_TOKEN_TTL_DAYS` | Admin refresh token lifespan | `7` |
+| `JWT_ADMIN_ACCESS_TTL` | Access token lifespan for admin (capped to the session end) | `8h` |
+| `ADMIN_SESSION_TTL` | Absolute admin session lifespan; refresh tokens never extend it | `8h` |
 | `COOKIE_SECURE` | Set `true` to require HTTPS for auth cookies | `false` (in dev) |
 | `EDL_CORE_JWT_ISSUER` | Expected issuer (`iss`) for employee tokens | `edl-core-dev` |
 | `EDL_CORE_JWT_AUDIENCE` | Expected audience (`aud`) for employee tokens | `edms` |

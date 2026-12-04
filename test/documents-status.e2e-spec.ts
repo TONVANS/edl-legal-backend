@@ -208,6 +208,9 @@ describe('Documents Status Transitions (e2e)', () => {
           publishedYear: doc.publishedYear,
           categoryName: catAName,
           confidentialityLevel: ConfidentialityLevel.INTERNAL,
+          seriesId: doc.id,
+          versionNo: 1,
+          previousStatus: DocumentStatus.DRAFT,
         },
         officerId,
       );
@@ -232,33 +235,6 @@ describe('Documents Status Transitions (e2e)', () => {
       );
       // Hook not called a second time
       expect(hookMock.onPublished).toHaveBeenCalledTimes(1);
-    });
-
-    it('re-publishes an ARCHIVED document: audit logs from ARCHIVED and hook is called again', async () => {
-      const doc = await createDoc();
-      await http()
-        .post(`${DOCUMENTS}/${doc.id}/publish`)
-        .set(auth(officerToken))
-        .expect(200);
-
-      await http()
-        .post(`${DOCUMENTS}/${doc.id}/archive`)
-        .set(auth(officerToken))
-        .expect(200);
-
-      expect(hookMock.onPublished).toHaveBeenCalledTimes(1);
-
-      const res = await http()
-        .post(`${DOCUMENTS}/${doc.id}/publish`)
-        .set(auth(officerToken))
-        .expect(200);
-
-      expect(data<DocBody>(res).status).toBe('PUBLISHED');
-      expect(hookMock.onPublished).toHaveBeenCalledTimes(2);
-
-      const rows = await auditRows('PUBLISH', doc.id);
-      expect(rows).toHaveLength(2);
-      expect(details(rows[1])).toEqual({ from: 'ARCHIVED', to: 'PUBLISHED' });
     });
 
     it('returns 404 for deleted or nonexistent document', async () => {
@@ -326,111 +302,6 @@ describe('Documents Status Transitions (e2e)', () => {
         where: { id: doc.id },
       });
       expect(inDb.status).toBe(DocumentStatus.PUBLISHED);
-    });
-  });
-
-  describe('archive', () => {
-    it('archives a PUBLISHED document: sets status, updatedBy, audits and returns 200', async () => {
-      const doc = await createDoc();
-      await http()
-        .post(`${DOCUMENTS}/${doc.id}/publish`)
-        .set(auth(officerToken))
-        .expect(200);
-
-      const res = await http()
-        .post(`${DOCUMENTS}/${doc.id}/archive`)
-        .set(auth(officerToken))
-        .expect(200);
-
-      const archived = data<DocBody>(res);
-      expect(archived.id).toBe(doc.id);
-      expect(archived.status).toBe('ARCHIVED');
-      expect(archived.updatedBy?.id).toBe(officerId);
-
-      const inDb = await prisma.document.findUniqueOrThrow({
-        where: { id: doc.id },
-      });
-      expect(inDb.status).toBe(DocumentStatus.ARCHIVED);
-      expect(inDb.updatedById).toBe(officerId);
-
-      const rows = await auditRows('ARCHIVE', doc.id);
-      expect(rows).toHaveLength(1);
-      expect(rows[0].adminId).toBe(officerId);
-      expect(details(rows[0])).toEqual({ from: 'PUBLISHED', to: 'ARCHIVED' });
-    });
-
-    it('returns 409 when archiving a DRAFT document', async () => {
-      const doc = await createDoc();
-      expect(doc.status).toBe('DRAFT');
-
-      const res = await http()
-        .post(`${DOCUMENTS}/${doc.id}/archive`)
-        .set(auth(officerToken))
-        .expect(409);
-
-      expect((res.body as { message: string }).message).toBe(
-        'Only published documents can be archived',
-      );
-    });
-
-    it('returns 409 when archiving an already archived document', async () => {
-      const doc = await createDoc();
-      await http()
-        .post(`${DOCUMENTS}/${doc.id}/publish`)
-        .set(auth(officerToken))
-        .expect(200);
-
-      await http()
-        .post(`${DOCUMENTS}/${doc.id}/archive`)
-        .set(auth(officerToken))
-        .expect(200);
-
-      const res = await http()
-        .post(`${DOCUMENTS}/${doc.id}/archive`)
-        .set(auth(officerToken))
-        .expect(409);
-
-      expect((res.body as { message: string }).message).toBe(
-        'Document is already archived',
-      );
-    });
-
-    it('returns 404 for deleted or nonexistent document', async () => {
-      const doc = await createDoc();
-      await http()
-        .post(`${DOCUMENTS}/${doc.id}/publish`)
-        .set(auth(officerToken))
-        .expect(200);
-
-      await http()
-        .delete(`${DOCUMENTS}/${doc.id}`)
-        .set(auth(officerToken))
-        .expect(200);
-
-      await http()
-        .post(`${DOCUMENTS}/${doc.id}/archive`)
-        .set(auth(officerToken))
-        .expect(404);
-
-      await http()
-        .post(`${DOCUMENTS}/00000000-0000-0000-0000-000000000000/archive`)
-        .set(auth(officerToken))
-        .expect(404);
-    });
-
-    it('returns 400 for non-UUID id', async () => {
-      await http()
-        .post(`${DOCUMENTS}/not-a-uuid/archive`)
-        .set(auth(officerToken))
-        .expect(400);
-    });
-
-    it('rejects employee token with 401', async () => {
-      const doc = await createDoc();
-      await http()
-        .post(`${DOCUMENTS}/${doc.id}/archive`)
-        .set(auth(employeeToken()))
-        .expect(401);
     });
   });
 

@@ -38,6 +38,8 @@ interface AuthResponse {
   accessToken: string;
   accessTokenExpiresIn: number;
   refreshToken: string;
+  /** ISO timestamp; the client must sign out at this point. */
+  sessionExpiresAt: string;
   user: AdminProfile;
 }
 
@@ -168,12 +170,13 @@ export class AuthController {
     });
     res.cookie(REFRESH_COOKIE, session.refreshToken, {
       ...this.cookieOptions(REFRESH_COOKIE_PATH),
-      maxAge: Math.max(0, session.refreshTokenExpiresAt.getTime() - Date.now()),
+      maxAge: Math.max(0, session.sessionExpiresAt.getTime() - Date.now()),
     });
     return {
       accessToken: session.accessToken,
       accessTokenExpiresIn: session.accessTokenExpiresIn,
       refreshToken: session.refreshToken,
+      sessionExpiresAt: session.sessionExpiresAt.toISOString(),
       user: session.user,
     };
   }

@@ -201,11 +201,11 @@ describe('NotificationsService', () => {
       ).rejects.toThrow(ConflictException);
     });
 
-    it('throws BadRequestException when document is confidential or secret', async () => {
+    it('throws BadRequestException when document is internal (admin-only)', async () => {
       prisma.document.findFirst.mockResolvedValue({
         id: 'doc-uuid',
         status: DocumentStatus.PUBLISHED,
-        confidentialityLevel: ConfidentialityLevel.CONFIDENTIAL,
+        confidentialityLevel: ConfidentialityLevel.INTERNAL,
         category: { name: 'Cat' },
       });
       await expect(

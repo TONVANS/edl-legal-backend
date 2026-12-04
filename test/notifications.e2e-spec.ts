@@ -82,7 +82,7 @@ describe('Notifications (e2e - TOR §2.4, §6.1-6.3)', () => {
     );
 
   async function createDoc(
-    confidentialityLevel: ConfidentialityLevel = ConfidentialityLevel.INTERNAL,
+    confidentialityLevel: ConfidentialityLevel = ConfidentialityLevel.PUBLIC,
   ) {
     const n = ++docCounter;
     let req = http()
@@ -165,23 +165,20 @@ describe('Notifications (e2e - TOR §2.4, §6.1-6.3)', () => {
       expect(logs[0].sentById).toBe(officerId);
     });
 
-    it.each([ConfidentialityLevel.CONFIDENTIAL, ConfidentialityLevel.SECRET])(
-      'publishes a %s document without broadcasting it to employees',
-      async (level) => {
-        const doc = await createDoc(level);
+    it('publishes an INTERNAL document without broadcasting it to employees', async () => {
+      const doc = await createDoc(ConfidentialityLevel.INTERNAL);
 
-        await http()
-          .post(`${DOCUMENTS}/${doc.id}/publish`)
-          .set(auth(officerToken))
-          .expect(200);
+      await http()
+        .post(`${DOCUMENTS}/${doc.id}/publish`)
+        .set(auth(officerToken))
+        .expect(200);
 
-        expect(mockMessaging.send).not.toHaveBeenCalled();
-        const logs = await prisma.notificationLog.findMany({
-          where: { documentId: doc.id },
-        });
-        expect(logs).toHaveLength(0);
-      },
-    );
+      expect(mockMessaging.send).not.toHaveBeenCalled();
+      const logs = await prisma.notificationLog.findMany({
+        where: { documentId: doc.id },
+      });
+      expect(logs).toHaveLength(0);
+    });
 
     it('creates a FAILED log when FCM throws, and publish still returns 200', async () => {
       mockMessaging.send.mockRejectedValueOnce(
@@ -257,31 +254,17 @@ describe('Notifications (e2e - TOR §2.4, §6.1-6.3)', () => {
         .expect(409);
     });
 
-    it('returns 400 when attempting manual send on a CONFIDENTIAL or SECRET document', async () => {
-      const confidentialDoc = await createDoc(
-        ConfidentialityLevel.CONFIDENTIAL,
-      );
+    it('returns 400 when attempting manual send on an INTERNAL document', async () => {
+      const internalDoc = await createDoc(ConfidentialityLevel.INTERNAL);
       await http()
-        .post(`${DOCUMENTS}/${confidentialDoc.id}/publish`)
+        .post(`${DOCUMENTS}/${internalDoc.id}/publish`)
         .set(auth(officerToken))
         .expect(200);
 
       await http()
         .post(`${NOTIFICATIONS}/send`)
         .set(auth(officerToken))
-        .send({ documentId: confidentialDoc.id })
-        .expect(400);
-
-      const secretDoc = await createDoc(ConfidentialityLevel.SECRET);
-      await http()
-        .post(`${DOCUMENTS}/${secretDoc.id}/publish`)
-        .set(auth(officerToken))
-        .expect(200);
-
-      await http()
-        .post(`${NOTIFICATIONS}/send`)
-        .set(auth(officerToken))
-        .send({ documentId: secretDoc.id })
+        .send({ documentId: internalDoc.id })
         .expect(400);
     });
 

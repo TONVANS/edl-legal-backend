@@ -1,13 +1,13 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomBytes, randomUUID } from 'crypto';
+import { parseDurationSeconds } from '../../common/utils/duration';
 import type { RequestMeta } from '../../common/utils/request-meta';
 import { AdminUser, Prisma } from '../../generated/prisma/client';
 import { AuditAction } from '../audit/audit-action';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const INVALID_REFRESH_TOKEN = 'Invalid refresh token';
 
 export interface IssuedRefreshToken {
@@ -28,17 +28,23 @@ class ConcurrentRotationError extends Error {}
 
 @Injectable()
 export class RefreshTokenService {
+  private readonly sessionTtlMs: number;
+
   constructor(
     private readonly prisma: PrismaService,
-    private readonly config: ConfigService,
+    config: ConfigService,
     private readonly audit: AuditService,
-  ) {}
+  ) {
+    this.sessionTtlMs =
+      parseDurationSeconds(config.getOrThrow<string>('ADMIN_SESSION_TTL')) *
+      1000;
+  }
 
   static hash(rawToken: string): string {
     return createHash('sha256').update(rawToken).digest('hex');
   }
 
-  /** Starts a new token family (one per login). */
+  /** Starts a new token family (one per login), alive for ADMIN_SESSION_TTL. */
   async issue(adminId: string, meta: RequestMeta): Promise<IssuedRefreshToken> {
     const familyId = randomUUID();
     const { token, expiresAt } = await this.create(
@@ -46,14 +52,16 @@ export class RefreshTokenService {
       adminId,
       familyId,
       randomUUID(),
+      new Date(Date.now() + this.sessionTtlMs),
       meta,
     );
     return { token, expiresAt, familyId };
   }
 
   /**
-   * Exchanges a refresh token for a new one in the same family. Presenting a
-   * revoked token (or losing a concurrent rotation) is treated as theft and
+   * Exchanges a refresh token for a new one in the same family. The successor
+   * inherits the family's expiry, so refreshing never extends the session
+   * past ADMIN_SESSION_TTL from login. Presenting a revoked token (or losing a concurrent rotation) is treated as theft and
    * revokes the whole family.
    */
   async rotate(
@@ -90,7 +98,18 @@ export class RefreshTokenService {
         if (count !== 1) {
           throw new ConcurrentRotationError();
         }
-        return this.create(tx, record.adminId, record.familyId, newId, meta);
+        // min(): tokens issued under an older, longer TTL are pulled in too.
+        const expiresAt = new Date(
+          Math.min(record.expiresAt.getTime(), Date.now() + this.sessionTtlMs),
+        );
+        return this.create(
+          tx,
+          record.adminId,
+          record.familyId,
+          newId,
+          expiresAt,
+          meta,
+        );
       });
       return { admin: record.admin, ...next };
     } catch (error) {
@@ -160,11 +179,10 @@ export class RefreshTokenService {
     adminId: string,
     familyId: string,
     id: string,
+    expiresAt: Date,
     meta: RequestMeta,
   ): Promise<{ token: string; expiresAt: Date }> {
     const token = randomBytes(48).toString('base64url');
-    const ttlDays = this.config.getOrThrow<number>('REFRESH_TOKEN_TTL_DAYS');
-    const expiresAt = new Date(Date.now() + ttlDays * DAY_MS);
     await db.refreshToken.create({
       data: {
         id,

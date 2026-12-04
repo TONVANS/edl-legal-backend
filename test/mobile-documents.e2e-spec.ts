@@ -120,7 +120,7 @@ describe('Mobile documents and bookmarks (e2e - TOR §2.3, §6.5)', () => {
       .field('categoryId', String(fields.categoryId ?? catAId))
       .field(
         'confidentialityLevel',
-        fields.confidentialityLevel ?? ConfidentialityLevel.INTERNAL,
+        fields.confidentialityLevel ?? ConfidentialityLevel.PUBLIC,
       );
 
     req = req.attach('file', PDF, {
@@ -134,15 +134,6 @@ describe('Mobile documents and bookmarks (e2e - TOR §2.3, §6.5)', () => {
     if (fields.status === DocumentStatus.PUBLISHED) {
       await http()
         .post(`${ADMIN_DOCUMENTS}/${doc.id}/publish`)
-        .set(auth(officerToken))
-        .expect(200);
-    } else if (fields.status === DocumentStatus.ARCHIVED) {
-      await http()
-        .post(`${ADMIN_DOCUMENTS}/${doc.id}/publish`)
-        .set(auth(officerToken))
-        .expect(200);
-      await http()
-        .post(`${ADMIN_DOCUMENTS}/${doc.id}/archive`)
         .set(auth(officerToken))
         .expect(200);
     }
@@ -193,37 +184,24 @@ describe('Mobile documents and bookmarks (e2e - TOR §2.3, §6.5)', () => {
   });
 
   describe('Visibility matrix (TOR §2.3, §6.5.1)', () => {
-    it('returns 404 for DRAFT, ARCHIVED, CONFIDENTIAL, SECRET and deleted documents on all mobile routes', async () => {
+    it('returns 404 for DRAFT, INTERNAL and deleted documents on all mobile routes', async () => {
       const empToken = signEmployeeToken();
 
       // 1. DRAFT document (status = DRAFT by default)
       const draftDoc = await createDoc({ status: DocumentStatus.DRAFT });
-      // 2. ARCHIVED document
-      const archivedDoc = await createDoc({ status: DocumentStatus.ARCHIVED });
-      // 3. CONFIDENTIAL document (PUBLISHED)
-      const confDoc = await createDoc({
-        confidentialityLevel: ConfidentialityLevel.CONFIDENTIAL,
+      // 2. INTERNAL document (PUBLISHED, admin-only)
+      const internalDoc = await createDoc({
+        confidentialityLevel: ConfidentialityLevel.INTERNAL,
         status: DocumentStatus.PUBLISHED,
       });
-      // 4. SECRET document (PUBLISHED)
-      const secretDoc = await createDoc({
-        confidentialityLevel: ConfidentialityLevel.SECRET,
-        status: DocumentStatus.PUBLISHED,
-      });
-      // 5. Soft-deleted document (PUBLISHED, but deletedAt set)
+      // 3. Soft-deleted document (PUBLISHED, but deletedAt set)
       const deletedDoc = await createDoc({ status: DocumentStatus.PUBLISHED });
       await http()
         .delete(`${ADMIN_DOCUMENTS}/${deletedDoc.id}`)
         .set(auth(officerToken))
         .expect(200);
 
-      const hiddenIds = [
-        draftDoc.id,
-        archivedDoc.id,
-        confDoc.id,
-        secretDoc.id,
-        deletedDoc.id,
-      ];
+      const hiddenIds = [draftDoc.id, internalDoc.id, deletedDoc.id];
 
       for (const id of hiddenIds) {
         // Detail -> 404
@@ -478,7 +456,7 @@ describe('Mobile documents and bookmarks (e2e - TOR §2.3, §6.5)', () => {
   });
 
   describe('Bookmarks flow (TOR §2.3, §6.5.2)', () => {
-    it('adds bookmark, lists it, removes on archive, restores on publish, and deletes idempotently', async () => {
+    it('adds bookmark, lists it, hides when made INTERNAL, restores when made PUBLIC, and deletes idempotently', async () => {
       const empToken = signEmployeeToken('EDL-BOOKMARKER');
       const doc = await createDoc({ status: DocumentStatus.PUBLISHED });
 
@@ -524,22 +502,24 @@ describe('Mobile documents and bookmarks (e2e - TOR §2.3, §6.5)', () => {
       expect(bookmarks[0].id).toBe(doc.id);
       expect(bookmarks[0].isBookmarked).toBe(true);
 
-      // 5. Offline Revalidation Rule: Archive the document -> it disappears from bookmark list!
+      // 5. Offline Revalidation Rule: Change to INTERNAL -> it disappears from bookmark list!
       await http()
-        .post(`${ADMIN_DOCUMENTS}/${doc.id}/archive`)
+        .patch(`${ADMIN_DOCUMENTS}/${doc.id}`)
         .set(auth(officerToken))
+        .field('confidentialityLevel', ConfidentialityLevel.INTERNAL)
         .expect(200);
 
-      const listArchived = await http()
+      const listInternal = await http()
         .get(MOBILE_BOOKMARKS)
         .set(auth(empToken))
         .expect(200);
-      expect((listArchived.body as { data: unknown[] }).data).toHaveLength(0);
+      expect((listInternal.body as { data: unknown[] }).data).toHaveLength(0);
 
-      // 6. Re-publish the document -> it reappears in bookmark list
+      // 6. Change back to PUBLIC -> it reappears in bookmark list
       await http()
-        .post(`${ADMIN_DOCUMENTS}/${doc.id}/publish`)
+        .patch(`${ADMIN_DOCUMENTS}/${doc.id}`)
         .set(auth(officerToken))
+        .field('confidentialityLevel', ConfidentialityLevel.PUBLIC)
         .expect(200);
 
       const listRestored = await http()

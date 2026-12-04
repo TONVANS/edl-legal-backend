@@ -6,7 +6,12 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 
 export interface AdminStats {
-  totals: { all: number; draft: number; published: number; archived: number };
+  totals: {
+    all: number;
+    draft: number;
+    published: number;
+    superseded: number;
+  };
   byCategory: {
     categoryId: number;
     code: string;
@@ -96,7 +101,7 @@ export class AdminStatsService {
       byStatus.find((row) => row.status === status)?._count._all ?? 0;
     const draft = statusCount(DocumentStatus.DRAFT);
     const published = statusCount(DocumentStatus.PUBLISHED);
-    const archived = statusCount(DocumentStatus.ARCHIVED);
+    const superseded = statusCount(DocumentStatus.SUPERSEDED);
 
     const categoryCounts = new Map(
       byCategory.map((row) => [row.categoryId, row._count._all]),
@@ -106,7 +111,12 @@ export class AdminStatsService {
     );
 
     return {
-      totals: { all: draft + published + archived, draft, published, archived },
+      totals: {
+        all: draft + published + superseded,
+        draft,
+        published,
+        superseded,
+      },
       // Every category is listed (zero included) so the dashboard is stable.
       byCategory: categories.map((category) => ({
         categoryId: category.id,

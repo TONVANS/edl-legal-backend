@@ -13,9 +13,12 @@ export const validationSchema = Joi.object({
   JWT_ADMIN_SECRET: Joi.string().min(32).required(),
   JWT_ADMIN_ACCESS_TTL: Joi.string()
     .pattern(/^\d+[smhd]?$/)
-    .default('15m'),
+    .default('8h'),
   JWT_ADMIN_ISSUER: Joi.string().default('edms'),
-  REFRESH_TOKEN_TTL_DAYS: Joi.number().integer().min(1).default(7),
+  // Absolute lifetime of an admin login: refreshing never extends it.
+  ADMIN_SESSION_TTL: Joi.string()
+    .pattern(/^\d+[smhd]?$/)
+    .default('8h'),
   COOKIE_SECURE: Joi.boolean().default(
     (parent: { NODE_ENV?: string }) => parent.NODE_ENV === 'production',
   ),

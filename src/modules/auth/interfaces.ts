@@ -31,6 +31,7 @@ export interface AuthSession {
   accessToken: string;
   accessTokenExpiresIn: number;
   refreshToken: string;
-  refreshTokenExpiresAt: Date;
+  /** Absolute end of the login (ADMIN_SESSION_TTL); also the refresh token expiry. */
+  sessionExpiresAt: Date;
   user: AdminProfile;
 }

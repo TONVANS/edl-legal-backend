@@ -7,7 +7,10 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Message } from 'firebase-admin/messaging';
-import { MOBILE_VISIBLE_CONFIDENTIALITY_LEVELS } from '../../common/utils/mobile-visibility';
+import {
+  MOBILE_VISIBLE_CONFIDENTIALITY_LEVELS,
+  MOBILE_VISIBLE_STATUSES,
+} from '../../common/utils/mobile-visibility';
 import type { RequestMeta } from '../../common/utils/request-meta';
 import {
   DocumentStatus,
@@ -28,6 +31,21 @@ export interface LegalNoticeDocument {
   docNumber: string;
   publishedYear: number;
   categoryName?: string;
+  /** > 1 announces a revision instead of a new document. */
+  versionNo?: number;
+  /** The version a revision replaces; only set when employees may see it. */
+  previous?: { id: string; docNumber: string } | null;
+}
+
+/** What `announce` needs to know about a published document. */
+export interface AnnouncedDocument {
+  id: string;
+  title: string;
+  documentNumber: string;
+  publishedYear: number;
+  categoryName: string;
+  seriesId: string;
+  versionNo: number;
 }
 
 export interface SendResult {
@@ -58,17 +76,28 @@ export class NotificationsService {
     sentById?: string,
     isManual = false,
   ): Promise<SendResult> {
+    const isRevision = (document.versionNo ?? 1) > 1;
+    const previous = isRevision ? document.previous : null;
+    const title = isRevision
+      ? `ຟຟລ ແຈ້ງການປັບປຸງເອກະສານເລກທີ: ${document.docNumber}`
+      : `ຟຟລ ແຈ້ງການນິຕິກຳໃໝ່: ${document.docNumber}`;
+    const body = previous
+      ? `${document.title} (ແທນສະບັບ ${previous.docNumber})`
+      : document.title;
+
     const payload: Message = {
       topic: BROADCAST_TOPIC,
-      notification: {
-        title: `ຟຟລ ແຈ້ງການນິຕິກຳໃໝ່: ${document.docNumber}`,
-        body: document.title,
-      },
+      notification: { title, body },
       data: {
         documentId: document.id,
         docNumber: document.docNumber,
         category: document.categoryName || 'ນິຕິກຳ',
         publishedYear: document.publishedYear.toString(),
+        type: isRevision ? 'REVISION' : 'NEW',
+        ...(previous && {
+          previousDocumentId: previous.id,
+          previousDocNumber: previous.docNumber,
+        }),
         click_action: 'FLUTTER_NOTIFICATION_CLICK',
         route: '/documents/detail',
       },
@@ -91,8 +120,8 @@ export class NotificationsService {
 
     const base = {
       documentId: document.id,
-      title: payload.notification!.title!,
-      body: document.title,
+      title,
+      body,
       targetTopic: BROADCAST_TOPIC,
       isManual,
       sentById: sentById ?? null,
@@ -169,6 +198,63 @@ export class NotificationsService {
     };
   }
 
+  /**
+   * Broadcast a published document; a revision names the version it replaces
+   * when that version is one employees may see.
+   */
+  async announce(
+    document: AnnouncedDocument,
+    sentById?: string,
+    isManual = false,
+  ): Promise<SendResult> {
+    const previous =
+      document.versionNo > 1
+        ? await this.findPreviousVisibleVersion(document)
+        : null;
+    return this.sendNewLegalNotice(
+      {
+        id: document.id,
+        title: document.title,
+        docNumber: document.documentNumber,
+        publishedYear: document.publishedYear,
+        categoryName: document.categoryName,
+        versionNo: document.versionNo,
+        previous,
+      },
+      sentById,
+      isManual,
+    );
+  }
+
+  /**
+   * The nearest earlier version that was in force (PUBLISHED or SUPERSEDED),
+   * or null when it is internal (admin-only): its number must never reach employees.
+   */
+  private async findPreviousVisibleVersion(document: {
+    seriesId: string;
+    versionNo: number;
+  }): Promise<{ id: string; docNumber: string } | null> {
+    const previous = await this.prisma.document.findFirst({
+      where: {
+        seriesId: document.seriesId,
+        versionNo: { lt: document.versionNo },
+        status: { in: [...MOBILE_VISIBLE_STATUSES] },
+        deletedAt: null,
+      },
+      orderBy: { versionNo: 'desc' },
+      select: { id: true, documentNumber: true, confidentialityLevel: true },
+    });
+    if (
+      !previous ||
+      !MOBILE_VISIBLE_CONFIDENTIALITY_LEVELS.includes(
+        previous.confidentialityLevel,
+      )
+    ) {
+      return null;
+    }
+    return { id: previous.id, docNumber: previous.documentNumber };
+  }
+
   async manualSend(documentId: string, actorId: string, meta: RequestMeta) {
     const doc = await this.prisma.document.findFirst({
       where: { id: documentId, deletedAt: null },
@@ -185,17 +271,19 @@ export class NotificationsService {
       !MOBILE_VISIBLE_CONFIDENTIALITY_LEVELS.includes(doc.confidentialityLevel)
     ) {
       throw new BadRequestException(
-        'Confidential or Secret documents cannot be broadcast to all employees',
+        'Internal documents cannot be broadcast to all employees',
       );
     }
 
-    const result = await this.sendNewLegalNotice(
+    const result = await this.announce(
       {
         id: doc.id,
         title: doc.title,
-        docNumber: doc.documentNumber,
+        documentNumber: doc.documentNumber,
         publishedYear: doc.publishedYear,
         categoryName: doc.category.name,
+        seriesId: doc.seriesId,
+        versionNo: doc.versionNo,
       },
       actorId,
       true,

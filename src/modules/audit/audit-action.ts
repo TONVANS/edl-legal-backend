@@ -8,7 +8,7 @@ export const AuditAction = {
   CREATE: 'CREATE',
   UPDATE: 'UPDATE',
   PUBLISH: 'PUBLISH',
-  ARCHIVE: 'ARCHIVE',
+  SUPERSEDE: 'SUPERSEDE',
   DELETE: 'DELETE',
   // Admin: authentication
   LOGIN: 'LOGIN',

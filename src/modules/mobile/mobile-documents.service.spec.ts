@@ -1,6 +1,9 @@
 import { NotFoundException } from '@nestjs/common';
 import type { Response } from 'express';
-import { MOBILE_VISIBLE_DOCUMENT_WHERE } from '../../common/utils/mobile-visibility';
+import {
+  MOBILE_CURRENT_DOCUMENT_WHERE,
+  MOBILE_VISIBLE_DOCUMENT_WHERE,
+} from '../../common/utils/mobile-visibility';
 import * as streamResponse from '../../common/utils/stream-response';
 import {
   ConfidentialityLevel,
@@ -153,9 +156,19 @@ describe('MobileDocumentsService', () => {
       ];
       for (const where of [countArg.where, findManyArg.where]) {
         // Passed by reference, never merged, so no keyword key can overwrite it
-        expect(where.AND).toContain(MOBILE_VISIBLE_DOCUMENT_WHERE);
+        expect(where.AND).toContain(MOBILE_CURRENT_DOCUMENT_WHERE);
         expect(Object.keys(where)).toEqual(['AND']);
       }
+    });
+
+    it('widens to superseded versions only when asked', async () => {
+      await service.searchPublishedDocuments(
+        { includeSuperseded: true, page: 1, limit: 20 },
+        'emp-uuid-1',
+      );
+
+      const [countArg] = count.mock.calls[0] as [{ where: { AND: unknown[] } }];
+      expect(countArg.where.AND[0]).toBe(MOBILE_VISIBLE_DOCUMENT_WHERE);
     });
   });
 
@@ -174,14 +187,17 @@ describe('MobileDocumentsService', () => {
         {
           where: {
             id: string;
-            status: DocumentStatus;
+            status: { in: DocumentStatus[] };
             deletedAt: null;
           };
           select: unknown;
         },
       ];
       expect(findFirstArg.where.id).toBe(sampleDoc.id);
-      expect(findFirstArg.where.status).toBe(DocumentStatus.PUBLISHED);
+      expect(findFirstArg.where.status.in).toEqual([
+        DocumentStatus.PUBLISHED,
+        DocumentStatus.SUPERSEDED,
+      ]);
       expect(findFirstArg.where.deletedAt).toBeNull();
       expect(findFirstArg.select).toBeDefined();
 

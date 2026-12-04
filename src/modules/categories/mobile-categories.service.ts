@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { MOBILE_VISIBLE_DOCUMENT_WHERE } from '../../common/utils/mobile-visibility';
+import { MOBILE_CURRENT_DOCUMENT_WHERE } from '../../common/utils/mobile-visibility';
 import { PrismaService } from '../prisma/prisma.service';
 
 export interface MobileCategoryView {
@@ -31,7 +31,7 @@ export class MobileCategoriesService {
           select: { id: true, code: true, name: true },
         },
         _count: {
-          select: { documents: { where: MOBILE_VISIBLE_DOCUMENT_WHERE } },
+          select: { documents: { where: MOBILE_CURRENT_DOCUMENT_WHERE } },
         },
       },
     });

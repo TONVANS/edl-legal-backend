@@ -1,6 +1,13 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import {
+  IsBoolean,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+} from 'class-validator';
 
 export class SearchMobileDocumentsDto {
   @ApiPropertyOptional({
@@ -29,6 +36,19 @@ export class SearchMobileDocumentsDto {
   @Type(() => Number)
   @IsInt()
   publishedYear?: number;
+
+  @ApiPropertyOptional({
+    type: Boolean,
+    default: false,
+    description:
+      'Also return versions replaced by a newer one (status SUPERSEDED / ຖືກລົບລ້າງ). By default only versions in force are listed.',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    value === 'true' ? true : value === 'false' ? false : value,
+  )
+  @IsBoolean()
+  includeSuperseded?: boolean;
 
   @ApiPropertyOptional({
     description: 'Page number (1-based)',

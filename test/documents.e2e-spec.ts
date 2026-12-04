@@ -289,7 +289,7 @@ describe('Documents (e2e)', () => {
           effectiveDate: '2025-12-31T17:00:00Z', // 2026-01-01 in Vientiane
           summary: ' summary text ',
           typeId: String(typeA),
-          confidentialityLevel: 'CONFIDENTIAL',
+          confidentialityLevel: 'PUBLIC',
           expiryDate: '2027-01-01',
         },
         { buffer: PDF, filename: LAO_NAME },
@@ -303,7 +303,7 @@ describe('Documents (e2e)', () => {
         status: 'DRAFT',
         publishedYear: 2026,
         summary: 'summary text',
-        confidentialityLevel: 'CONFIDENTIAL',
+        confidentialityLevel: 'PUBLIC',
         categoryId: catA,
         typeId: typeA,
         bookmarkCount: 0,
@@ -425,6 +425,8 @@ describe('Documents (e2e)', () => {
       await upload({ categoryId: 'abc' }).expect(400);
       await upload({ typeId: 'abc' }).expect(400);
       await upload({ confidentialityLevel: 'TOP' }).expect(400);
+      await upload({ confidentialityLevel: 'CONFIDENTIAL' }).expect(400);
+      await upload({ confidentialityLevel: 'SECRET' }).expect(400);
       await upload({ status: 'PUBLISHED' }).expect(400); // not a create field
       await upload({
         effectiveDate: '2026-03-01T00:00:00Z',
@@ -483,7 +485,7 @@ describe('Documents (e2e)', () => {
         categoryId: String(catB),
         confidentialityLevel: 'PUBLIC',
       });
-      await createDoc({ title: 'C doc', confidentialityLevel: 'SECRET' });
+      await createDoc({ title: 'C doc', confidentialityLevel: 'INTERNAL' });
       await prisma.document.update({
         where: { id: a.id },
         data: { status: DocumentStatus.PUBLISHED },
@@ -509,7 +511,8 @@ describe('Documents (e2e)', () => {
       ]);
       expect((await list('status=PUBLISHED')).meta.total).toBe(1);
       expect((await list('status=DRAFT')).meta.total).toBe(2);
-      expect((await list('confidentialityLevel=SECRET')).meta.total).toBe(1);
+      expect((await list('confidentialityLevel=PUBLIC')).meta.total).toBe(1);
+      expect((await list('confidentialityLevel=INTERNAL')).meta.total).toBe(2);
 
       const page = await list('limit=2&page=2&sortBy=title&sortOrder=asc');
       expect(page.meta).toEqual({ total: 3, page: 2, limit: 2, totalPages: 2 });
@@ -954,7 +957,7 @@ describe('Documents (e2e)', () => {
   });
 
   describe('delete', () => {
-    it('soft-deletes, keeps the file and audits DELETE', async () => {
+    it('soft-deletes, deletes the file and audits DELETE', async () => {
       const doc = await createDoc();
       const res = await http()
         .delete(`${DOCUMENTS}/${doc.id}`)
@@ -971,7 +974,7 @@ describe('Documents (e2e)', () => {
         .set(auth(adminToken))
         .expect(200);
       expect((list.body as ListBody).data).toHaveLength(0);
-      expect(storedFiles()).toHaveLength(1);
+      expect(storedFiles()).toHaveLength(0);
 
       const row = await prisma.document.findUniqueOrThrow({
         where: { id: doc.id },
@@ -1024,8 +1027,8 @@ describe('Documents (e2e)', () => {
       );
     });
 
-    it('serves any status/confidentiality to admins (draft + secret)', async () => {
-      const doc = await createDoc({ confidentialityLevel: 'SECRET' });
+    it('serves any status/confidentiality to admins (draft + internal)', async () => {
+      const doc = await createDoc({ confidentialityLevel: 'INTERNAL' });
       expect(doc.status).toBe('DRAFT');
       await get(doc.id).expect(200);
     });
@@ -1094,15 +1097,13 @@ describe('Documents (e2e)', () => {
         all: 0,
         draft: 0,
         published: 0,
-        archived: 0,
+        superseded: 0,
       });
       expect(stats.byCategory).toHaveLength(6);
       expect(stats.byYear).toEqual([]);
       expect(stats.byConfidentiality.map((l) => l.level)).toEqual([
         'PUBLIC',
         'INTERNAL',
-        'CONFIDENTIAL',
-        'SECRET',
       ]);
       expect(stats.topViewed).toEqual([]);
       expect(stats.recentUploads).toEqual([]);
@@ -1114,7 +1115,7 @@ describe('Documents (e2e)', () => {
         categoryId: String(catB),
         confidentialityLevel: 'PUBLIC',
       });
-      const d3 = await createDoc({ confidentialityLevel: 'SECRET' });
+      const d3 = await createDoc({ confidentialityLevel: 'INTERNAL' });
       const d4 = await createDoc();
       const deleted = await createDoc();
       const d6 = await createDoc();
@@ -1124,7 +1125,7 @@ describe('Documents (e2e)', () => {
       });
       await prisma.document.update({
         where: { id: d3.id },
-        data: { status: 'ARCHIVED', viewCount: 7 },
+        data: { status: 'SUPERSEDED', viewCount: 7 },
       });
       await prisma.document.update({
         where: { id: d4.id },
@@ -1184,7 +1185,7 @@ describe('Documents (e2e)', () => {
         all: 6,
         draft: 4,
         published: 1,
-        archived: 1,
+        superseded: 1,
       });
       const byCat = Object.fromEntries(
         stats.byCategory.map((c) => [c.categoryId, c.count]),
@@ -1206,9 +1207,7 @@ describe('Documents (e2e)', () => {
       );
       expect(levels).toEqual({
         PUBLIC: 1,
-        INTERNAL: 4,
-        CONFIDENTIAL: 0,
-        SECRET: 1,
+        INTERNAL: 5,
       });
 
       expect(stats.topViewed.map((d) => d.viewCount)).toEqual([

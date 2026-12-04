@@ -55,3 +55,74 @@ describe('AuthService dummy hash', () => {
     expect(verifiedHash).toMatch(/^\$argon2id\$/);
   });
 });
+
+describe('AuthService session expiry', () => {
+  const HOUR_MS = 60 * 60 * 1000;
+  const ADMIN = {
+    id: '11111111-1111-4111-8111-111111111111',
+    username: 'root',
+    fullName: 'Root Admin',
+    email: 'root@example.com',
+    role: 'ADMIN',
+    isActive: true,
+    passwordHash: '$argon2id$stub',
+  };
+
+  function build() {
+    const signAsync = jest.fn().mockResolvedValue('signed-access-token');
+    const refreshTokens = { issue: jest.fn(), rotate: jest.fn() };
+    const config = {
+      getOrThrow: jest.fn().mockReturnValue('8h'),
+    } as unknown as ConfigService;
+    const service = new AuthService(
+      {
+        adminUser: { findUnique: jest.fn().mockResolvedValue(ADMIN) },
+      } as unknown as PrismaService,
+      { signAsync } as unknown as JwtService,
+      refreshTokens as unknown as RefreshTokenService,
+      { log: jest.fn() } as unknown as AuditService,
+      config,
+    );
+    return { service, signAsync, refreshTokens };
+  }
+
+  it('login issues an 8h access token and ends the session with the refresh family', async () => {
+    const { service, signAsync, refreshTokens } = build();
+    const sessionExpiresAt = new Date(Date.now() + 8 * HOUR_MS);
+    refreshTokens.issue.mockResolvedValue({
+      token: 'refresh',
+      expiresAt: sessionExpiresAt,
+      familyId: 'family',
+    });
+    jest.mocked(argon2.verify).mockResolvedValueOnce(true);
+
+    const session = await service.login('root', 'pw', {});
+
+    expect(session.sessionExpiresAt).toBe(sessionExpiresAt);
+    expect(session.accessTokenExpiresIn).toBeGreaterThan(8 * 3600 - 5);
+    expect(session.accessTokenExpiresIn).toBeLessThanOrEqual(8 * 3600);
+    expect(signAsync).toHaveBeenCalledWith(
+      expect.objectContaining({ sub: ADMIN.id, typ: 'admin' }),
+      { expiresIn: session.accessTokenExpiresIn },
+    );
+  });
+
+  it('refresh caps the access token at the time left in the session', async () => {
+    const { service, signAsync, refreshTokens } = build();
+    const sessionExpiresAt = new Date(Date.now() + 30 * 60 * 1000);
+    refreshTokens.rotate.mockResolvedValue({
+      admin: ADMIN,
+      token: 'refresh-2',
+      expiresAt: sessionExpiresAt,
+    });
+
+    const session = await service.refresh('refresh', {});
+
+    expect(session.sessionExpiresAt).toBe(sessionExpiresAt);
+    expect(session.accessTokenExpiresIn).toBeGreaterThan(30 * 60 - 5);
+    expect(session.accessTokenExpiresIn).toBeLessThanOrEqual(30 * 60);
+    expect(signAsync).toHaveBeenCalledWith(expect.anything(), {
+      expiresIn: session.accessTokenExpiresIn,
+    });
+  });
+});

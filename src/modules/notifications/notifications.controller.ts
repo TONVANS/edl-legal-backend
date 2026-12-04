@@ -60,7 +60,7 @@ export class NotificationsController {
     description: 'Document not found or not published',
   })
   @ApiBadRequestResponse({
-    description: 'Document is confidential or secret (push is forbidden)',
+    description: 'Document is internal (push is forbidden)',
   })
   send(
     @Body() dto: SendNotificationDto,

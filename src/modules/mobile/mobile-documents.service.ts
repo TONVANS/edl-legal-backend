@@ -1,11 +1,14 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { Response } from 'express';
 import { escapeLike } from '../../common/utils/like-escape';
-import { MOBILE_VISIBLE_DOCUMENT_WHERE } from '../../common/utils/mobile-visibility';
+import {
+  MOBILE_CURRENT_DOCUMENT_WHERE,
+  MOBILE_VISIBLE_DOCUMENT_WHERE,
+} from '../../common/utils/mobile-visibility';
 import { paginated, PaginatedResponse } from '../../common/utils/pagination';
 import type { RequestMeta } from '../../common/utils/request-meta';
 import { sendPdfStream } from '../../common/utils/stream-response';
-import { Prisma } from '../../generated/prisma/client';
+import { DocumentStatus, Prisma } from '../../generated/prisma/client';
 import { AuditAction } from '../audit/audit-action';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -29,6 +32,9 @@ export interface MobileDocumentListItem {
   documentNumber: string;
   title: string;
   summary: string | null;
+  /** PUBLISHED = ມີຜົນບັງຄັບໃຊ້ (in force), SUPERSEDED = ຖືກລົບລ້າງ */
+  status: DocumentStatus;
+  versionNo: number;
   publishedYear: number;
   effectiveDate: Date;
   fileName: string;
@@ -39,12 +45,38 @@ export interface MobileDocumentListItem {
   isBookmarked: boolean;
 }
 
+export interface MobileVersionRef {
+  id: string;
+  documentNumber: string;
+  title: string;
+  versionNo: number;
+}
+
 export interface MobileDocumentDetail extends MobileDocumentListItem {
   expiryDate: Date | null;
   downloadCount: number;
+  changeSummary: string | null;
+  /** For a superseded version: the visible version in force, else null. */
+  currentVersion: MobileVersionRef | null;
   createdAt: Date;
   updatedAt: Date;
 }
+
+const VERSION_SELECT = {
+  id: true,
+  documentNumber: true,
+  title: true,
+  versionNo: true,
+  status: true,
+  effectiveDate: true,
+  publishedYear: true,
+  changeSummary: true,
+  fileSize: true,
+} satisfies Prisma.DocumentSelect;
+
+export type MobileDocumentVersion = Prisma.DocumentGetPayload<{
+  select: typeof VERSION_SELECT;
+}>;
 
 @Injectable()
 export class MobileDocumentsService {
@@ -55,7 +87,7 @@ export class MobileDocumentsService {
   ) {}
 
   /**
-   * Search and list published, non-deleted public/internal documents for mobile employees.
+   * Search and list published, non-deleted public documents for mobile employees.
    * Accelerates keyword lookups using PostgreSQL pg_trgm GIN indexes.
    * Computes isBookmarked per caller. Never returns storageKey (TOR §2.2, §6.5.1, §6.5.4).
    */
@@ -63,12 +95,21 @@ export class MobileDocumentsService {
     query: SearchMobileDocumentsDto,
     employeeId: string,
   ): Promise<PaginatedResponse<MobileDocumentListItem>> {
-    const { keyword, categoryId, publishedYear, page = 1, limit = 20 } = query;
+    const {
+      keyword,
+      categoryId,
+      publishedYear,
+      includeSuperseded,
+      page = 1,
+      limit = 20,
+    } = query;
     const skip = (page - 1) * limit;
 
     // Visibility stays its own AND clause so no filter key can ever overwrite it.
     const clauses: Prisma.DocumentWhereInput[] = [
-      MOBILE_VISIBLE_DOCUMENT_WHERE,
+      includeSuperseded
+        ? MOBILE_VISIBLE_DOCUMENT_WHERE
+        : MOBILE_CURRENT_DOCUMENT_WHERE,
       {
         ...(categoryId !== undefined && { categoryId }),
         ...(publishedYear !== undefined && { publishedYear }),
@@ -105,6 +146,8 @@ export class MobileDocumentsService {
           documentNumber: true,
           title: true,
           summary: true,
+          status: true,
+          versionNo: true,
           publishedYear: true,
           effectiveDate: true,
           fileName: true,
@@ -150,6 +193,10 @@ export class MobileDocumentsService {
         documentNumber: true,
         title: true,
         summary: true,
+        status: true,
+        versionNo: true,
+        seriesId: true,
+        changeSummary: true,
         publishedYear: true,
         effectiveDate: true,
         expiryDate: true,
@@ -187,12 +234,47 @@ export class MobileDocumentsService {
       ...meta,
     });
 
-    const { bookmarks, ...rest } = document;
+    // seriesId is internal: used here, not returned.
+    const { bookmarks, seriesId, ...rest } = document;
+    const currentVersion =
+      document.status === DocumentStatus.SUPERSEDED
+        ? await this.prisma.document.findFirst({
+            where: { ...MOBILE_CURRENT_DOCUMENT_WHERE, seriesId },
+            select: {
+              id: true,
+              documentNumber: true,
+              title: true,
+              versionNo: true,
+            },
+          })
+        : null;
+
     return {
       ...rest,
       viewCount: document.viewCount + 1,
       isBookmarked: bookmarks.length > 0,
+      currentVersion,
     };
+  }
+
+  /**
+   * Versions of the document's series the employee may see (in force or
+   * superseded, public only), newest first. Not audited: opening a
+   * version is (TOR §6.5.1).
+   */
+  async listVersions(id: string): Promise<MobileDocumentVersion[]> {
+    const document = await this.prisma.document.findFirst({
+      where: { id, ...MOBILE_VISIBLE_DOCUMENT_WHERE },
+      select: { seriesId: true },
+    });
+    if (!document) {
+      throw new NotFoundException('Document unavailable');
+    }
+    return this.prisma.document.findMany({
+      where: { ...MOBILE_VISIBLE_DOCUMENT_WHERE, seriesId: document.seriesId },
+      orderBy: { versionNo: 'desc' },
+      select: VERSION_SELECT,
+    });
   }
 
   /**
