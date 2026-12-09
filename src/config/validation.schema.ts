@@ -36,6 +36,17 @@ export const validationSchema = Joi.object({
     .messages({
       'any.invalid': '{{#label}} must differ from JWT_ADMIN_SECRET',
     }),
+  // Direct mobile app session exchange (optional; disabled when unset)
+  MOBILE_APP_KEY: Joi.string()
+    .min(32)
+    .invalid(Joi.ref('JWT_ADMIN_SECRET'), Joi.ref('EDL_CORE_JWT_SECRET'))
+    .messages({
+      'any.invalid':
+        '{{#label}} must differ from JWT_ADMIN_SECRET and EDL_CORE_JWT_SECRET',
+    }),
+  MOBILE_JWT_TTL: Joi.string()
+    .pattern(/^\d+[smhd]?$/)
+    .default('7d'),
 
   // Document storage (Task 7)
   STORAGE_DRIVER: Joi.string().valid('local', 's3').default('local'),
@@ -67,4 +78,7 @@ export const validationSchema = Joi.object({
   FCM_DRY_RUN: Joi.boolean().default(
     (parent: { NODE_ENV?: string }) => parent.NODE_ENV !== 'production',
   ),
-}).or('EDL_CORE_JWKS_URL', 'EDL_CORE_JWT_PUBLIC_KEY', 'EDL_CORE_JWT_SECRET');
+})
+  .or('EDL_CORE_JWKS_URL', 'EDL_CORE_JWT_PUBLIC_KEY', 'EDL_CORE_JWT_SECRET')
+  .with('MOBILE_APP_KEY', 'EDL_CORE_JWT_SECRET')
+  .without('MOBILE_APP_KEY', ['EDL_CORE_JWKS_URL', 'EDL_CORE_JWT_PUBLIC_KEY']);

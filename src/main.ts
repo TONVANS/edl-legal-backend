@@ -23,6 +23,10 @@ async function bootstrap(): Promise<void> {
       { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
       'employee',
     )
+    .addApiKey(
+      { type: 'apiKey', name: 'X-App-Key', in: 'header' },
+      'mobile-app-key',
+    )
     .build();
   SwaggerModule.setup(
     'api/docs',

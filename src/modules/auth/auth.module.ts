@@ -8,6 +8,8 @@ import { EmployeesModule } from '../employees/employees.module';
 import { ADMIN_AUDIENCE } from './auth.constants';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { MobileAuthController } from './mobile-auth.controller';
+import { MobileAuthService } from './mobile-auth.service';
 import { RefreshTokenService } from './refresh-token.service';
 import { AdminJwtStrategy } from './strategies/admin-jwt.strategy';
 import { EmployeeJwtStrategy } from './strategies/employee-jwt.strategy';
@@ -32,9 +34,10 @@ import { EmployeeJwtStrategy } from './strategies/employee-jwt.strategy';
       }),
     }),
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, MobileAuthController],
   providers: [
     AuthService,
+    MobileAuthService,
     RefreshTokenService,
     AdminJwtStrategy,
     EmployeeJwtStrategy,

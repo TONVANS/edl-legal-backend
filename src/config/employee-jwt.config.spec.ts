@@ -169,4 +169,58 @@ describe('validationSchema (employee jwt)', () => {
     });
     expect(error).toBeUndefined();
   });
+
+  it('accepts MOBILE_APP_KEY with EDL_CORE_JWT_SECRET and defaults MOBILE_JWT_TTL to 7d', () => {
+    const { error, value } = validationSchema.validate({
+      ...base,
+      EDL_CORE_JWT_SECRET: SECRET,
+      MOBILE_APP_KEY: 'm'.repeat(40),
+    }) as { error?: Error; value: Record<string, unknown> };
+    expect(error).toBeUndefined();
+    expect(value.MOBILE_JWT_TTL).toBe('7d');
+  });
+
+  it('rejects MOBILE_APP_KEY shorter than 32 characters', () => {
+    const { error } = validationSchema.validate({
+      ...base,
+      EDL_CORE_JWT_SECRET: SECRET,
+      MOBILE_APP_KEY: 'short',
+    });
+    expect(error).toBeDefined();
+  });
+
+  it('rejects MOBILE_APP_KEY equal to JWT_ADMIN_SECRET or EDL_CORE_JWT_SECRET', () => {
+    expect(
+      validationSchema.validate({
+        ...base,
+        EDL_CORE_JWT_SECRET: SECRET,
+        MOBILE_APP_KEY: base.JWT_ADMIN_SECRET,
+      }).error,
+    ).toBeDefined();
+    expect(
+      validationSchema.validate({
+        ...base,
+        EDL_CORE_JWT_SECRET: SECRET,
+        MOBILE_APP_KEY: SECRET,
+      }).error,
+    ).toBeDefined();
+  });
+
+  it('rejects MOBILE_APP_KEY when JWKS or public key mode is active', () => {
+    expect(
+      validationSchema.validate({
+        ...base,
+        EDL_CORE_JWKS_URL: 'https://core.example.com/.well-known/jwks.json',
+        MOBILE_APP_KEY: 'm'.repeat(40),
+      }).error,
+    ).toBeDefined();
+    expect(
+      validationSchema.validate({
+        ...base,
+        EDL_CORE_JWT_PUBLIC_KEY: PEM,
+        EDL_CORE_JWT_SECRET: SECRET,
+        MOBILE_APP_KEY: 'm'.repeat(40),
+      }).error,
+    ).toBeDefined();
+  });
 });

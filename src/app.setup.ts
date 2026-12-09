@@ -26,6 +26,7 @@ export function configureApp(app: NestExpressApplication): void {
       'Content-Type',
       'Authorization',
       'X-Requested-With',
+      'X-App-Key',
       'Range',
     ],
     exposedHeaders: [

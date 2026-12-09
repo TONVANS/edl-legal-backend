@@ -18,7 +18,7 @@ RUN pnpm build
 
 # 3. Prune devDependencies while keeping generated Prisma client & native argon2
 FROM deps AS prod-deps
-RUN pnpm prune --prod
+RUN pnpm prune --prod --ignore-scripts
 
 # 4. Minimal non-root production runtime
 FROM node:22-bookworm-slim AS runner
