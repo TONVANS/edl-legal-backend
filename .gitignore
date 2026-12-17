@@ -14,5 +14,6 @@ credentials/*.json
 # generated code
 src/generated/
 
-# local daily mobile update guides
+# local mobile guides
+docs/MOBILE_INTEGRATION_GUIDE.md
 docs/MOBILE_UPDATE_GUIDE_*.md
