@@ -86,17 +86,20 @@ model Employee {
   email      String?    @db.VarChar(255)
   department String?    @db.VarChar(100) // ພະແນກ / ຝ່າຍ
   branch     String?    @db.VarChar(100) // ສໍານັກງານໃຫຍ່ ຫຼື ສາຂາແຂວງ
-  fcmToken   String?    @map("fcm_token") @db.VarChar(500) // FCM Registration Token ລ່າສຸດ
-  platform   DeviceType @default(ANDROID)
-  isActive   Boolean    @default(true) @map("is_active")
+  fcmToken               String?    @map("fcm_token") @db.VarChar(500) // FCM Registration Token ລ່າສຸດ
+  platform               DeviceType @default(ANDROID)
+  isActive               Boolean    @default(true) @map("is_active")
+  notificationsReadAllId BigInt?    @map("notifications_read_all_id") // High-water mark ID from "Mark all as read"
+  notificationsReadAllAt DateTime?  @map("notifications_read_all_at") @db.Timestamptz
 
   // Timestamps
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
-  bookmarks    Bookmark[]
-  documentLogs DocumentLog[]
+  bookmarks         Bookmark[]
+  documentLogs      DocumentLog[]
+  notificationReads EmployeeNotificationRead[]
 
   @@index([employeeId])
   @@index([department])
@@ -274,13 +277,30 @@ model NotificationLog {
   // NOTE: FCM topic sends do not report per-device delivery counts, so no success/failure counters are stored.
 
   // Relations
-  document Document?  @relation(fields: [documentId], references: [id], onDelete: SetNull)
-  sentBy   AdminUser? @relation(fields: [sentById], references: [id], onDelete: SetNull)
+  document Document?                  @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  sentBy   AdminUser?                 @relation(fields: [sentById], references: [id], onDelete: SetNull)
+  reads    EmployeeNotificationRead[]
 
   @@index([documentId])
   @@index([sentById])
   @@index([createdAt])
+  @@index([status, targetTopic, id])
   @@map("notification_logs")
+}
+
+/// Model: ສະຖານະການອ່ານແຈ້ງເຕືອນຂອງພະນັກງານ (Mobile Notification Read Receipt)
+model EmployeeNotificationRead {
+  employeeId     String   @map("employee_id") @db.Uuid
+  notificationId BigInt   @map("notification_id")
+  readAt         DateTime @default(now()) @map("read_at") @db.Timestamptz
+
+  // Relations
+  employee     Employee        @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  notification NotificationLog @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+
+  @@id([employeeId, notificationId])
+  @@index([notificationId])
+  @@map("employee_notification_reads")
 }
 
 /// Model: Admin Refresh Token (Rotation + Reuse Detection)

@@ -280,5 +280,41 @@ describe('EmployeesService', () => {
       );
       expect(result).toEqual({ id: row().id, platform: DeviceType.ANDROID });
     });
+
+    it('logs an error when subscribeToTopic reports failureCount > 0', async () => {
+      findUnique.mockResolvedValue(row({ fcmToken: null }));
+      update.mockResolvedValue({ id: row().id, platform: DeviceType.ANDROID });
+      subscribeToTopic.mockResolvedValue({
+        successCount: 0,
+        failureCount: 1,
+        errors: [
+          {
+            index: 0,
+            error: {
+              code: 'messaging/mismatched-credential',
+              message: 'SenderId mismatch',
+            },
+          },
+        ],
+      });
+
+      const errorSpy = jest
+        .spyOn(
+          (service as unknown as { logger: { error: jest.Mock } }).logger,
+          'error',
+        )
+        .mockImplementation();
+
+      const result = await service.syncDevice(
+        { id: row().id },
+        { fcmToken: 'wrong-project-token' },
+      );
+
+      expect(result).toEqual({ id: row().id, platform: DeviceType.ANDROID });
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('messaging/mismatched-credential'),
+      );
+      errorSpy.mockRestore();
+    });
   });
 });

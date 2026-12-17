@@ -124,10 +124,18 @@ export class EmployeesService {
 
     if (previous?.fcmToken && previous.fcmToken !== dto.fcmToken) {
       try {
-        await this.messaging.unsubscribeFromTopic(
+        const unsubRes = await this.messaging.unsubscribeFromTopic(
           previous.fcmToken,
           BROADCAST_TOPIC,
         );
+        if (unsubRes && unsubRes.failureCount > 0) {
+          const reasons = (unsubRes.errors ?? [])
+            .map((e) => `${e.error.code}: ${e.error.message}`)
+            .join('; ');
+          this.logger.warn(
+            `FCM unsubscribeFromTopic('${BROADCAST_TOPIC}') reported failure for employee ${employeeId} (failureCount=${unsubRes.failureCount}): ${reasons || 'unknown error'}`,
+          );
+        }
       } catch (err: unknown) {
         this.logger.warn(
           `Failed to unsubscribe previous FCM token for employee ${employeeId}: ${(err as Error)?.message}`,
@@ -135,7 +143,22 @@ export class EmployeesService {
       }
     }
 
-    await this.messaging.subscribeToTopic(dto.fcmToken, BROADCAST_TOPIC);
+    const subscribeRes = await this.messaging.subscribeToTopic(
+      dto.fcmToken,
+      BROADCAST_TOPIC,
+    );
+    if (subscribeRes && subscribeRes.failureCount > 0) {
+      const reasons = (subscribeRes.errors ?? [])
+        .map((e) => `${e.error.code}: ${e.error.message}`)
+        .join('; ');
+      this.logger.error(
+        `FCM subscribeToTopic('${BROADCAST_TOPIC}') failed for employee ${employeeId} (platform=${platform}, successCount=${subscribeRes.successCount}, failureCount=${subscribeRes.failureCount}): ${reasons || 'unknown error'}`,
+      );
+    } else {
+      this.logger.log(
+        `Subscribed employee ${employeeId} (platform=${platform}) to FCM topic '${BROADCAST_TOPIC}' (successCount=${subscribeRes?.successCount ?? 1})`,
+      );
+    }
 
     return {
       id: updated.id,

@@ -69,6 +69,17 @@ export class NotificationsService {
     this.isDryRun =
       this.config.get<boolean>('FCM_DRY_RUN') ??
       this.config.get<string>('NODE_ENV') !== 'production';
+
+    const nodeEnv = this.config.get<string>('NODE_ENV') ?? 'unset';
+    if (this.isDryRun) {
+      this.logger.warn(
+        `FCM is running in DRY-RUN mode (FCM_DRY_RUN=true, NODE_ENV=${nodeEnv}): notifications will be validated only and NOT delivered to devices`,
+      );
+    } else {
+      this.logger.log(
+        `FCM is running in LIVE delivery mode (FCM_DRY_RUN=false, NODE_ENV=${nodeEnv})`,
+      );
+    }
   }
 
   async sendNewLegalNotice(
@@ -130,7 +141,7 @@ export class NotificationsService {
     try {
       const messageId = await this.messaging.send(payload, this.isDryRun);
       this.logger.log(
-        `Dispatched FCM broadcast to topic '${BROADCAST_TOPIC}': ${messageId}`,
+        `Dispatched FCM broadcast to topic '${BROADCAST_TOPIC}' (dryRun=${this.isDryRun}, docId=${document.id}): ${messageId}`,
       );
       const log = await this.prisma.notificationLog.create({
         data: {
@@ -143,7 +154,9 @@ export class NotificationsService {
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : String(error);
-      this.logger.error(`FCM dispatch error: ${errorMessage}`);
+      this.logger.error(
+        `FCM dispatch error (dryRun=${this.isDryRun}, docId=${document.id}): ${errorMessage}`,
+      );
       const log = await this.prisma.notificationLog.create({
         data: {
           ...base,
